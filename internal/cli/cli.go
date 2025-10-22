@@ -173,6 +173,7 @@ func Parse() {
 		config.Opts.DatabaseMinConns(),
 		config.Opts.DatabaseMaxConns(),
 		config.Opts.DatabaseConnectionLifetime(),
+		config.Opts.DatabaseConnMaxIdleTime(),
 	)
 	if err != nil {
 		printErrorAndExit(fmt.Errorf("unable to connect to database: %v", err))

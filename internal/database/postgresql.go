@@ -11,7 +11,7 @@ import (
 )
 
 // NewConnectionPool configures the database connection pool.
-func NewConnectionPool(dsn string, minConnections, maxConnections int, connectionLifetime time.Duration) (*sql.DB, error) {
+func NewConnectionPool(dsn string, minConnections, maxConnections int, connectionLifetime, connMaxIdleTime time.Duration) (*sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
@@ -20,6 +20,7 @@ func NewConnectionPool(dsn string, minConnections, maxConnections int, connectio
 	db.SetMaxOpenConns(maxConnections)
 	db.SetMaxIdleConns(minConnections)
 	db.SetConnMaxLifetime(connectionLifetime)
+	db.SetConnMaxIdleTime(connMaxIdleTime)
 
 	return db, nil
 }

@@ -166,6 +166,14 @@ func NewConfigOptions() *configOptions {
 					return validateGreaterThan(rawValue, 0)
 				},
 			},
+			"DATABASE_CONN_MAX_IDLE_TIME": {
+				ParsedDuration: time.Minute * 15,
+				RawValue:       "15",
+				ValueType:      minuteType,
+				Validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, 0)
+				},
+			},
 			"DATABASE_MAX_CONNS": {
 				ParsedIntValue: 20,
 				RawValue:       "20",
@@ -175,8 +183,8 @@ func NewConfigOptions() *configOptions {
 				},
 			},
 			"DATABASE_MIN_CONNS": {
-				ParsedIntValue: 1,
-				RawValue:       "1",
+				ParsedIntValue: 0,
+				RawValue:       "0",
 				ValueType:      intType,
 				Validator: func(rawValue string) error {
 					return validateGreaterOrEqualThan(rawValue, 0)
@@ -653,6 +661,10 @@ func (c *configOptions) CreateAdmin() bool {
 
 func (c *configOptions) DatabaseConnectionLifetime() time.Duration {
 	return c.options["DATABASE_CONNECTION_LIFETIME"].ParsedDuration
+}
+
+func (c *configOptions) DatabaseConnMaxIdleTime() time.Duration {
+	return c.options["DATABASE_CONN_MAX_IDLE_TIME"].ParsedDuration
 }
 
 func (c *configOptions) DatabaseMaxConns() int {

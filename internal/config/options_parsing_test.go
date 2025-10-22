@@ -332,8 +332,8 @@ func TestDatabaseMaxConnsOptionParsing(t *testing.T) {
 func TestDatabaseMinConnsOptionParsing(t *testing.T) {
 	configParser := NewConfigParser()
 
-	if configParser.options.DatabaseMinConns() != 1 {
-		t.Fatalf("Expected DATABASE_MIN_CONNS to be 1 by default")
+	if configParser.options.DatabaseMinConns() != 0 {
+		t.Fatalf("Expected DATABASE_MIN_CONNS to be 0 by default")
 	}
 
 	if err := configParser.parseLines([]string{"DATABASE_MIN_CONNS=2"}); err != nil {
@@ -1267,6 +1267,22 @@ func TestDatabaseConnectionLifetimeOptionParsing(t *testing.T) {
 
 	if configParser.options.DatabaseConnectionLifetime().Minutes() != 10 {
 		t.Fatalf("Expected DATABASE_CONNECTION_LIFETIME to be 10 minutes")
+	}
+}
+
+func TestDatabaseConnMaxIdleTimeOptionParsing(t *testing.T) {
+	configParser := NewConfigParser()
+
+	if configParser.options.DatabaseConnMaxIdleTime().Minutes() != 15 {
+		t.Fatalf("Expected DATABASE_CONN_MAX_IDLE_TIME to be 15 minutes by default")
+	}
+
+	if err := configParser.parseLines([]string{"DATABASE_CONN_MAX_IDLE_TIME=30"}); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	if configParser.options.DatabaseConnMaxIdleTime().Minutes() != 30 {
+		t.Fatalf("Expected DATABASE_CONN_MAX_IDLE_TIME to be 30 minutes")
 	}
 }
 
