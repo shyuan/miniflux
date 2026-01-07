@@ -7,12 +7,13 @@ import (
 	"database/sql"
 	"time"
 
-	_ "github.com/lib/pq"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// NewConnectionPool configures the database connection pool.
+// NewConnectionPool configures the database connection pool using database/sql interface.
+// This is primarily used for database migrations which require *sql.Tx compatibility.
 func NewConnectionPool(dsn string, minConnections, maxConnections int, connectionLifetime time.Duration) (*sql.DB, error) {
-	db, err := sql.Open("postgres", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
 	}
