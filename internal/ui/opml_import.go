@@ -13,7 +13,8 @@ import (
 )
 
 func (h *handler) showImportPage(w http.ResponseWriter, r *http.Request) {
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -23,8 +24,8 @@ func (h *handler) showImportPage(w http.ResponseWriter, r *http.Request) {
 	view := view.New(h.tpl, r, sess)
 	view.Set("menu", "feeds")
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID))
-	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID))
+	view.Set("countUnread", h.store.CountUnreadEntries(ctx, user.ID))
+	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(ctx, user.ID))
 
 	html.OK(w, r, view.Render("import"))
 }

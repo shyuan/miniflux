@@ -41,13 +41,14 @@ func (h *handler) oauth2Unlink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	hasPassword, err := h.store.HasPassword(request.UserID(r))
+	hasPassword, err := h.store.HasPassword(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -56,17 +57,17 @@ func (h *handler) oauth2Unlink(w http.ResponseWriter, r *http.Request) {
 	sess := session.New(h.store, request.SessionID(r))
 	printer := locale.NewPrinter(request.UserLanguage(r))
 	if !hasPassword {
-		sess.NewFlashErrorMessage(printer.Print("error.unlink_account_without_password"))
+		sess.NewFlashErrorMessage(ctx, printer.Print("error.unlink_account_without_password"))
 		html.Redirect(w, r, route.Path(h.router, "settings"))
 		return
 	}
 
 	authProvider.UnsetUserProfileID(user)
-	if err := h.store.UpdateUser(user); err != nil {
+	if err := h.store.UpdateUser(ctx, user); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	sess.NewFlashMessage(printer.Print("alert.account_unlinked"))
+	sess.NewFlashMessage(ctx, printer.Print("alert.account_unlinked"))
 	html.Redirect(w, r, route.Path(h.router, "settings"))
 }

@@ -27,6 +27,7 @@ func (h *handler) refreshCategoryFeedsPage(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) int64 {
+	ctx := r.Context()
 	categoryID := request.RouteInt64Param(r, "categoryID")
 	printer := locale.NewPrinter(request.UserLanguage(r))
 	sess := session.New(h.store, request.SessionID(r))
@@ -34,7 +35,7 @@ func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) int64 
 	// Avoid accidental and excessive refreshes.
 	if time.Since(request.LastForceRefresh(r)) < config.Opts.ForceRefreshInterval() {
 		interval := int(config.Opts.ForceRefreshInterval().Minutes())
-		sess.NewFlashErrorMessage(printer.Plural("alert.too_many_feeds_refresh", interval, interval))
+		sess.NewFlashErrorMessage(ctx, printer.Plural("alert.too_many_feeds_refresh", interval, interval))
 	} else {
 		userID := request.UserID(r)
 		// We allow the end-user to force refresh all its feeds in this category
@@ -45,7 +46,7 @@ func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) int64 
 		batchBuilder.WithCategoryID(categoryID)
 		batchBuilder.WithLimitPerHost(config.Opts.PollingLimitPerHost())
 
-		jobs, err := batchBuilder.FetchJobs()
+		jobs, err := batchBuilder.FetchJobs(ctx)
 		if err != nil {
 			html.ServerError(w, r, err)
 			return 0
@@ -60,8 +61,8 @@ func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) int64 
 
 		go h.pool.Push(jobs)
 
-		sess.SetLastForceRefresh()
-		sess.NewFlashMessage(printer.Print("alert.background_feed_refresh"))
+		sess.SetLastForceRefresh(ctx)
+		sess.NewFlashMessage(ctx, printer.Print("alert.background_feed_refresh"))
 	}
 
 	return categoryID

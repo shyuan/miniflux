@@ -70,6 +70,7 @@ func newWebAuthn() (*webauthn.WebAuthn, error) {
 }
 
 func (h *handler) beginRegistration(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	web, err := newWebAuthn()
 	if err != nil {
 		json.ServerError(w, r, err)
@@ -80,14 +81,14 @@ func (h *handler) beginRegistration(w http.ResponseWriter, r *http.Request) {
 		json.Unauthorized(w, r)
 		return
 	}
-	user, err := h.store.UserByID(uid)
+	user, err := h.store.UserByID(ctx, uid)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 	var creds []model.WebAuthnCredential
 
-	creds, err = h.store.WebAuthnCredentialsByUserID(user.ID)
+	creds, err = h.store.WebAuthnCredentialsByUserID(ctx, user.ID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -114,11 +115,12 @@ func (h *handler) beginRegistration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := session.New(h.store, request.SessionID(r))
-	s.SetWebAuthnSessionData(&model.WebAuthnSession{SessionData: sessionData})
+	s.SetWebAuthnSessionData(ctx, &model.WebAuthnSession{SessionData: sessionData})
 	json.OK(w, r, options)
 }
 
 func (h *handler) finishRegistration(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	web, err := newWebAuthn()
 	if err != nil {
 		json.ServerError(w, r, err)
@@ -129,7 +131,7 @@ func (h *handler) finishRegistration(w http.ResponseWriter, r *http.Request) {
 		json.Unauthorized(w, r)
 		return
 	}
-	user, err := h.store.UserByID(uid)
+	user, err := h.store.UserByID(ctx, uid)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -142,7 +144,7 @@ func (h *handler) finishRegistration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.store.AddWebAuthnCredential(uid, sessionData.UserID, cred)
+	err = h.store.AddWebAuthnCredential(ctx, uid, sessionData.UserID, cred)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -154,6 +156,7 @@ func (h *handler) finishRegistration(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) beginLogin(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	web, err := newWebAuthn()
 	if err != nil {
 		json.ServerError(w, r, err)
@@ -163,7 +166,7 @@ func (h *handler) beginLogin(w http.ResponseWriter, r *http.Request) {
 	var user *model.User
 	username := request.QueryStringParam(r, "username", "")
 	if username != "" {
-		user, err = h.store.UserByUsername(username)
+		user, err = h.store.UserByUsername(ctx, username)
 		if err != nil {
 			json.Unauthorized(w, r)
 			return
@@ -173,7 +176,7 @@ func (h *handler) beginLogin(w http.ResponseWriter, r *http.Request) {
 	var assertion *protocol.CredentialAssertion
 	var sessionData *webauthn.SessionData
 	if user != nil {
-		creds, err := h.store.WebAuthnCredentialsByUserID(user.ID)
+		creds, err := h.store.WebAuthnCredentialsByUserID(ctx, user.ID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -192,11 +195,12 @@ func (h *handler) beginLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s := session.New(h.store, request.SessionID(r))
-	s.SetWebAuthnSessionData(&model.WebAuthnSession{SessionData: sessionData})
+	s.SetWebAuthnSessionData(ctx, &model.WebAuthnSession{SessionData: sessionData})
 	json.OK(w, r, assertion)
 }
 
 func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	web, err := newWebAuthn()
 	if err != nil {
 		json.ServerError(w, r, err)
@@ -222,7 +226,7 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 	var user *model.User
 	username := request.QueryStringParam(r, "username", "")
 	if username != "" {
-		user, err = h.store.UserByUsername(username)
+		user, err = h.store.UserByUsername(ctx, username)
 		if err != nil {
 			json.Unauthorized(w, r)
 			return
@@ -231,7 +235,7 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 
 	var matchingCredential *model.WebAuthnCredential
 	if user != nil {
-		storedCredentials, err := h.store.WebAuthnCredentialsByUserID(user.ID)
+		storedCredentials, err := h.store.WebAuthnCredentialsByUserID(ctx, user.ID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -276,14 +280,14 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 	} else {
 		userByHandle := func(rawID, userHandle []byte) (webauthn.User, error) {
 			var uid int64
-			uid, matchingCredential, err = h.store.WebAuthnCredentialByHandle(userHandle)
+			uid, matchingCredential, err = h.store.WebAuthnCredentialByHandle(ctx, userHandle)
 			if err != nil {
 				return nil, err
 			}
 			if uid == 0 {
 				return nil, fmt.Errorf("no user found for handle %x", userHandle)
 			}
-			user, err = h.store.UserByID(uid)
+			user, err = h.store.UserByID(ctx, uid)
 			if err != nil {
 				return nil, err
 			}
@@ -307,13 +311,13 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sessionToken, _, err := h.store.CreateUserSessionFromUsername(user.Username, r.UserAgent(), request.ClientIP(r))
+	sessionToken, _, err := h.store.CreateUserSessionFromUsername(ctx, user.Username, r.UserAgent(), request.ClientIP(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	h.store.WebAuthnSaveLogin(matchingCredential.Handle)
+	h.store.WebAuthnSaveLogin(ctx, matchingCredential.Handle)
 
 	slog.Info("User authenticated successfully with webauthn",
 		slog.Bool("authentication_successful", true),
@@ -322,11 +326,11 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 		slog.Int64("user_id", user.ID),
 		slog.String("username", user.Username),
 	)
-	h.store.SetLastLogin(user.ID)
+	h.store.SetLastLogin(ctx, user.ID)
 
 	sess := session.New(h.store, request.SessionID(r))
-	sess.SetLanguage(user.Language)
-	sess.SetTheme(user.Theme)
+	sess.SetLanguage(ctx, user.Language)
+	sess.SetTheme(ctx, user.Theme)
 
 	http.SetCookie(w, cookie.New(
 		cookie.CookieUserSessionID,
@@ -339,10 +343,11 @@ func (h *handler) finishLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) renameCredential(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	sess := session.New(h.store, request.SessionID(r))
 	view := view.New(h.tpl, r, sess)
 
-	user, err := h.store.UserByID(request.UserID(r))
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -354,7 +359,7 @@ func (h *handler) renameCredential(w http.ResponseWriter, r *http.Request) {
 		html.ServerError(w, r, err)
 		return
 	}
-	cred_uid, cred, err := h.store.WebAuthnCredentialByHandle(credentialHandle)
+	cred_uid, cred, err := h.store.WebAuthnCredentialByHandle(ctx, credentialHandle)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -371,14 +376,15 @@ func (h *handler) renameCredential(w http.ResponseWriter, r *http.Request) {
 	view.Set("cred", cred)
 	view.Set("menu", "settings")
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID))
-	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID))
+	view.Set("countUnread", h.store.CountUnreadEntries(ctx, user.ID))
+	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(ctx, user.ID))
 
 	html.OK(w, r, view.Render("webauthn_rename"))
 }
 
 func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
-	_, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	_, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -392,7 +398,7 @@ func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newName := r.FormValue("name")
-	err = h.store.WebAuthnUpdateName(credentialHandle, newName)
+	err = h.store.WebAuthnUpdateName(ctx, credentialHandle, newName)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -402,6 +408,7 @@ func (h *handler) saveCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteCredential(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	uid := request.UserID(r)
 	if uid == 0 {
 		json.Unauthorized(w, r)
@@ -415,7 +422,7 @@ func (h *handler) deleteCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.store.DeleteCredentialByHandle(uid, credentialHandle)
+	err = h.store.DeleteCredentialByHandle(ctx, uid, credentialHandle)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -425,7 +432,8 @@ func (h *handler) deleteCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteAllCredentials(w http.ResponseWriter, r *http.Request) {
-	err := h.store.DeleteAllWebAuthnCredentialsByUserID(request.UserID(r))
+	ctx := r.Context()
+	err := h.store.DeleteAllWebAuthnCredentialsByUserID(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

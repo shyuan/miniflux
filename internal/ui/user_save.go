@@ -18,7 +18,8 @@ import (
 )
 
 func (h *handler) saveUser(w http.ResponseWriter, r *http.Request) {
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -35,8 +36,8 @@ func (h *handler) saveUser(w http.ResponseWriter, r *http.Request) {
 	view := view.New(h.tpl, r, sess)
 	view.Set("menu", "settings")
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID))
-	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID))
+	view.Set("countUnread", h.store.CountUnreadEntries(ctx, user.ID))
+	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(ctx, user.ID))
 	view.Set("form", userForm)
 
 	if validationErr := userForm.ValidateCreation(); validationErr != nil {
@@ -45,7 +46,7 @@ func (h *handler) saveUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.store.UserExists(userForm.Username) {
+	if h.store.UserExists(ctx, userForm.Username) {
 		view.Set("errorMessage", locale.NewLocalizedError("error.user_already_exists").Translate(user.Language))
 		html.OK(w, r, view.Render("create_user"))
 		return
@@ -57,13 +58,13 @@ func (h *handler) saveUser(w http.ResponseWriter, r *http.Request) {
 		IsAdmin:  userForm.IsAdmin,
 	}
 
-	if validationErr := validator.ValidateUserCreationWithPassword(h.store, userCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateUserCreationWithPassword(ctx, h.store, userCreationRequest); validationErr != nil {
 		view.Set("errorMessage", validationErr.Translate(user.Language))
 		html.OK(w, r, view.Render("create_user"))
 		return
 	}
 
-	if _, err := h.store.CreateUser(userCreationRequest); err != nil {
+	if _, err := h.store.CreateUser(ctx, userCreationRequest); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

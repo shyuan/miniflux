@@ -13,12 +13,13 @@ import (
 )
 
 func (h *handler) saveEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
 	builder := h.store.NewEntryQueryBuilder(request.UserID(r))
 	builder.WithEntryID(entryID)
 	builder.WithoutStatus(model.EntryStatusRemoved)
 
-	entry, err := builder.GetEntry()
+	entry, err := builder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -29,7 +30,7 @@ func (h *handler) saveEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userIntegrations, err := h.store.Integration(request.UserID(r))
+	userIntegrations, err := h.store.Integration(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

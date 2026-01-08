@@ -12,8 +12,9 @@ import (
 )
 
 func (h *handler) removeSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	sessionID := request.RouteInt64Param(r, "sessionID")
-	err := h.store.RemoveUserSessionByID(request.UserID(r), sessionID)
+	err := h.store.RemoveUserSessionByID(ctx, request.UserID(r), sessionID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return

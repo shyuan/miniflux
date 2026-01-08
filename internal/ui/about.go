@@ -16,13 +16,14 @@ import (
 )
 
 func (h *handler) showAboutPage(w http.ResponseWriter, r *http.Request) {
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	dbSize, dbErr := h.store.DBSize()
+	dbSize, dbErr := h.store.DBSize(ctx)
 
 	sess := session.New(h.store, request.SessionID(r))
 	view := view.New(h.tpl, r, sess)
@@ -31,10 +32,10 @@ func (h *handler) showAboutPage(w http.ResponseWriter, r *http.Request) {
 	view.Set("build_date", version.BuildDate)
 	view.Set("menu", "settings")
 	view.Set("user", user)
-	view.Set("countUnread", h.store.CountUnreadEntries(user.ID))
-	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(user.ID))
+	view.Set("countUnread", h.store.CountUnreadEntries(ctx, user.ID))
+	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(ctx, user.ID))
 	view.Set("globalConfigOptions", config.Opts.ConfigMap(true))
-	view.Set("postgres_version", h.store.DatabaseVersion())
+	view.Set("postgres_version", h.store.DatabaseVersion(ctx))
 	view.Set("go_version", runtime.Version())
 
 	if dbErr != nil {

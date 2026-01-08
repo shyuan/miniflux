@@ -4,13 +4,12 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lib/pq"
 
 	"miniflux.app/v2/internal/model"
 	"miniflux.app/v2/internal/timezone"
@@ -108,7 +107,7 @@ func (e *EntryQueryBuilder) AfterEntryID(entryID int64) *EntryQueryBuilder {
 // WithEntryIDs filter by entry IDs.
 func (e *EntryQueryBuilder) WithEntryIDs(entryIDs []int64) *EntryQueryBuilder {
 	e.conditions = append(e.conditions, fmt.Sprintf("e.id = ANY($%d)", len(e.args)+1))
-	e.args = append(e.args, pq.Int64Array(entryIDs))
+	e.args = append(e.args, entryIDs)
 	return e
 }
 
@@ -152,7 +151,7 @@ func (e *EntryQueryBuilder) WithStatus(status string) *EntryQueryBuilder {
 func (e *EntryQueryBuilder) WithStatuses(statuses []string) *EntryQueryBuilder {
 	if len(statuses) > 0 {
 		e.conditions = append(e.conditions, fmt.Sprintf("e.status = ANY($%d)", len(e.args)+1))
-		e.args = append(e.args, pq.StringArray(statuses))
+		e.args = append(e.args, statuses)
 	}
 	return e
 }
@@ -219,7 +218,7 @@ func (e *EntryQueryBuilder) WithGloballyVisible() *EntryQueryBuilder {
 }
 
 // CountEntries count the number of entries that match the condition.
-func (e *EntryQueryBuilder) CountEntries() (count int, err error) {
+func (e *EntryQueryBuilder) CountEntries(ctx context.Context) (count int, err error) {
 	query := `
 		SELECT count(*)
 		FROM entries e
@@ -227,7 +226,7 @@ func (e *EntryQueryBuilder) CountEntries() (count int, err error) {
 			JOIN categories c ON c.id = f.category_id
 		WHERE ` + e.buildCondition()
 
-	err = e.store.db.QueryRow(query, e.args...).Scan(&count)
+	err = e.store.db.QueryRow(ctx, query, e.args...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("store: unable to count entries: %v", err)
 	}
@@ -236,9 +235,9 @@ func (e *EntryQueryBuilder) CountEntries() (count int, err error) {
 }
 
 // GetEntry returns a single entry that match the condition.
-func (e *EntryQueryBuilder) GetEntry() (*model.Entry, error) {
+func (e *EntryQueryBuilder) GetEntry(ctx context.Context) (*model.Entry, error) {
 	e.limit = 1
-	entries, err := e.GetEntries()
+	entries, err := e.GetEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +246,7 @@ func (e *EntryQueryBuilder) GetEntry() (*model.Entry, error) {
 		return nil, nil
 	}
 
-	entries[0].Enclosures, err = e.store.GetEnclosures(entries[0].ID)
+	entries[0].Enclosures, err = e.store.GetEnclosures(ctx, entries[0].ID)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +255,7 @@ func (e *EntryQueryBuilder) GetEntry() (*model.Entry, error) {
 }
 
 // GetEntries returns a list of entries that match the condition.
-func (e *EntryQueryBuilder) GetEntries() (model.Entries, error) {
+func (e *EntryQueryBuilder) GetEntries(ctx context.Context) (model.Entries, error) {
 	query := `
 		SELECT
 			e.id,
@@ -309,7 +308,7 @@ func (e *EntryQueryBuilder) GetEntries() (model.Entries, error) {
 			users u ON u.id=e.user_id
 		WHERE ` + e.buildCondition() + " " + e.buildSorting()
 
-	rows, err := e.store.db.Query(query, e.args...)
+	rows, err := e.store.db.Query(ctx, query, e.args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: unable to get entries: %v", err)
 	}
@@ -343,7 +342,7 @@ func (e *EntryQueryBuilder) GetEntries() (model.Entries, error) {
 			&entry.ReadingTime,
 			&entry.CreatedAt,
 			&entry.ChangedAt,
-			pq.Array(&entry.Tags),
+			&entry.Tags,
 			&entry.Feed.Title,
 			&entry.Feed.FeedURL,
 			&entry.Feed.SiteURL,
@@ -394,7 +393,7 @@ func (e *EntryQueryBuilder) GetEntries() (model.Entries, error) {
 	}
 
 	if e.fetchEnclosures && len(entryIDs) > 0 {
-		enclosures, err := e.store.GetEnclosuresForEntries(entryIDs)
+		enclosures, err := e.store.GetEnclosuresForEntries(ctx, entryIDs)
 		if err != nil {
 			return nil, fmt.Errorf("store: unable to fetch enclosures: %w", err)
 		}
@@ -410,7 +409,7 @@ func (e *EntryQueryBuilder) GetEntries() (model.Entries, error) {
 }
 
 // GetEntryIDs returns a list of entry IDs that match the condition.
-func (e *EntryQueryBuilder) GetEntryIDs() ([]int64, error) {
+func (e *EntryQueryBuilder) GetEntryIDs(ctx context.Context) ([]int64, error) {
 	query := `
 		SELECT
 			e.id
@@ -422,7 +421,7 @@ func (e *EntryQueryBuilder) GetEntryIDs() ([]int64, error) {
 			f.id=e.feed_id
 		WHERE ` + e.buildCondition() + " " + e.buildSorting()
 
-	rows, err := e.store.db.Query(query, e.args...)
+	rows, err := e.store.db.Query(ctx, query, e.args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: unable to get entries: %v", err)
 	}

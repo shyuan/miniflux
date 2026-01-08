@@ -13,7 +13,8 @@ import (
 )
 
 func (h *handler) removeUser(w http.ResponseWriter, r *http.Request) {
-	loggedUser, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	loggedUser, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -25,7 +26,7 @@ func (h *handler) removeUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	selectedUserID := request.RouteInt64Param(r, "userID")
-	selectedUser, err := h.store.UserByID(selectedUserID)
+	selectedUser, err := h.store.UserByID(ctx, selectedUserID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -41,7 +42,7 @@ func (h *handler) removeUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.RemoveUser(selectedUser.ID); err != nil {
+	if err := h.store.RemoveUser(ctx, selectedUser.ID); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

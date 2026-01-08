@@ -20,6 +20,7 @@ import (
 )
 
 func (h *handler) checkLogin(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	clientIP := request.ClientIP(r)
 	sess := session.New(h.store, request.SessionID(r))
 	view := view.New(h.tpl, r, sess)
@@ -52,7 +53,7 @@ func (h *handler) checkLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.CheckPassword(authForm.Username, authForm.Password); err != nil {
+	if err := h.store.CheckPassword(ctx, authForm.Username, authForm.Password); err != nil {
 		slog.Warn("Incorrect username or password",
 			slog.Bool("authentication_failed", true),
 			slog.String("client_ip", clientIP),
@@ -64,7 +65,7 @@ func (h *handler) checkLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionToken, userID, err := h.store.CreateUserSessionFromUsername(authForm.Username, r.UserAgent(), clientIP)
+	sessionToken, userID, err := h.store.CreateUserSessionFromUsername(ctx, authForm.Username, r.UserAgent(), clientIP)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -78,16 +79,16 @@ func (h *handler) checkLogin(w http.ResponseWriter, r *http.Request) {
 		slog.String("username", authForm.Username),
 	)
 
-	h.store.SetLastLogin(userID)
+	h.store.SetLastLogin(ctx, userID)
 
-	user, err := h.store.UserByID(userID)
+	user, err := h.store.UserByID(ctx, userID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	sess.SetLanguage(user.Language)
-	sess.SetTheme(user.Theme)
+	sess.SetLanguage(ctx, user.Language)
+	sess.SetTheme(ctx, user.Theme)
 
 	http.SetCookie(w, cookie.New(
 		cookie.CookieUserSessionID,

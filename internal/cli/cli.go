@@ -4,6 +4,7 @@
 package cli // import "miniflux.app/v2/internal/cli"
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -174,10 +175,13 @@ func Parse() {
 		printErrorAndExit(fmt.Errorf("unable to generate javascript bundle: %v", err))
 	}
 
+	ctx := context.Background()
+
 	db, err := database.NewConnectionPool(
+		ctx,
 		config.Opts.DatabaseURL(),
-		config.Opts.DatabaseMinConns(),
-		config.Opts.DatabaseMaxConns(),
+		int32(config.Opts.DatabaseMinConns()),
+		int32(config.Opts.DatabaseMaxConns()),
 		config.Opts.DatabaseConnectionLifetime(),
 	)
 	if err != nil {
@@ -187,26 +191,26 @@ func Parse() {
 
 	store := storage.NewStorage(db)
 
-	if err := store.Ping(); err != nil {
+	if err := store.Ping(ctx); err != nil {
 		printErrorAndExit(err)
 	}
 
 	if flagMigrate {
-		if err := database.Migrate(db); err != nil {
+		if err := database.Migrate(ctx, db); err != nil {
 			printErrorAndExit(err)
 		}
 		return
 	}
 
 	if flagResetFeedErrors {
-		if err := store.ResetFeedErrors(); err != nil {
+		if err := store.ResetFeedErrors(ctx); err != nil {
 			printErrorAndExit(err)
 		}
 		return
 	}
 
 	if flagResetFeedNextCheckAt {
-		if err := store.ResetNextCheckAt(); err != nil {
+		if err := store.ResetNextCheckAt(ctx); err != nil {
 			printErrorAndExit(err)
 		}
 		return
@@ -234,12 +238,12 @@ func Parse() {
 
 	// Run migrations and start the daemon.
 	if config.Opts.RunMigrations() {
-		if err := database.Migrate(db); err != nil {
+		if err := database.Migrate(ctx, db); err != nil {
 			printErrorAndExit(err)
 		}
 	}
 
-	if err := database.IsSchemaUpToDate(db); err != nil {
+	if err := database.IsSchemaUpToDate(ctx, db); err != nil {
 		printErrorAndExit(err)
 	}
 

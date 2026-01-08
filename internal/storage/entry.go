@@ -4,21 +4,21 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/model"
-
-	"github.com/lib/pq"
 )
 
 // CountAllEntries returns the number of entries for each status in the database.
-func (s *Storage) CountAllEntries() map[string]int64 {
-	rows, err := s.db.Query(`SELECT status, count(*) FROM entries GROUP BY status`)
+func (s *Storage) CountAllEntries(ctx context.Context) map[string]int64 {
+	rows, err := s.db.Query(ctx, `SELECT status, count(*) FROM entries GROUP BY status`)
 	if err != nil {
 		return nil
 	}
@@ -45,12 +45,12 @@ func (s *Storage) CountAllEntries() map[string]int64 {
 }
 
 // CountUnreadEntries returns the number of unread entries.
-func (s *Storage) CountUnreadEntries(userID int64) int {
+func (s *Storage) CountUnreadEntries(ctx context.Context, userID int64) int {
 	builder := s.NewEntryQueryBuilder(userID)
 	builder.WithStatus(model.EntryStatusUnread)
 	builder.WithGloballyVisible()
 
-	n, err := builder.CountEntries()
+	n, err := builder.CountEntries(ctx)
 	if err != nil {
 		slog.Error("Unable to count unread entries",
 			slog.Int64("user_id", userID),
@@ -68,7 +68,7 @@ func (s *Storage) NewEntryQueryBuilder(userID int64) *EntryQueryBuilder {
 }
 
 // UpdateEntryTitleAndContent updates entry title and content.
-func (s *Storage) UpdateEntryTitleAndContent(entry *model.Entry) error {
+func (s *Storage) UpdateEntryTitleAndContent(ctx context.Context, entry *model.Entry) error {
 	truncatedTitle, truncatedContent := truncateTitleAndContentForTSVectorField(entry.Title, entry.Content)
 	query := `
 		UPDATE
@@ -83,6 +83,7 @@ func (s *Storage) UpdateEntryTitleAndContent(entry *model.Entry) error {
 	`
 
 	if _, err := s.db.Exec(
+		ctx,
 		query,
 		entry.Title,
 		entry.Content,
@@ -98,7 +99,7 @@ func (s *Storage) UpdateEntryTitleAndContent(entry *model.Entry) error {
 }
 
 // createEntry add a new entry.
-func (s *Storage) createEntry(tx *sql.Tx, entry *model.Entry) error {
+func (s *Storage) createEntry(ctx context.Context, tx pgx.Tx, entry *model.Entry) error {
 	truncatedTitle, truncatedContent := truncateTitleAndContentForTSVectorField(entry.Title, entry.Content)
 	query := `
 		INSERT INTO entries
@@ -137,6 +138,7 @@ func (s *Storage) createEntry(tx *sql.Tx, entry *model.Entry) error {
 			id, status, created_at, changed_at
 	`
 	err := tx.QueryRow(
+		ctx,
 		query,
 		entry.Title,
 		entry.Hash,
@@ -150,7 +152,7 @@ func (s *Storage) createEntry(tx *sql.Tx, entry *model.Entry) error {
 		entry.ReadingTime,
 		truncatedTitle,
 		truncatedContent,
-		pq.Array(entry.Tags),
+		entry.Tags,
 	).Scan(
 		&entry.ID,
 		&entry.Status,
@@ -164,7 +166,7 @@ func (s *Storage) createEntry(tx *sql.Tx, entry *model.Entry) error {
 	for _, enclosure := range entry.Enclosures {
 		enclosure.EntryID = entry.ID
 		enclosure.UserID = entry.UserID
-		err := s.createEnclosure(tx, enclosure)
+		err := s.createEnclosure(ctx, tx, enclosure)
 		if err != nil {
 			return err
 		}
@@ -176,7 +178,7 @@ func (s *Storage) createEntry(tx *sql.Tx, entry *model.Entry) error {
 // updateEntry updates an entry when a feed is refreshed.
 // Note: we do not update the published date because some feeds do not contains any date,
 // it default to time.Now() which could change the order of items on the history page.
-func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
+func (s *Storage) updateEntry(ctx context.Context, tx pgx.Tx, entry *model.Entry) error {
 	truncatedTitle, truncatedContent := truncateTitleAndContentForTSVectorField(entry.Title, entry.Content)
 	query := `
 		UPDATE
@@ -196,6 +198,7 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 			id
 	`
 	err := tx.QueryRow(
+		ctx,
 		query,
 		entry.Title,
 		entry.URL,
@@ -208,7 +211,7 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 		entry.UserID,
 		entry.FeedID,
 		entry.Hash,
-		pq.Array(entry.Tags),
+		entry.Tags,
 	).Scan(&entry.ID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update entry %q: %v`, entry.URL, err)
@@ -219,86 +222,88 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 		enclosure.EntryID = entry.ID
 	}
 
-	return s.updateEnclosures(tx, entry)
+	return s.updateEnclosures(ctx, tx, entry)
 }
 
 // entryExists checks if an entry already exists based on its hash when refreshing a feed.
-func (s *Storage) entryExists(tx *sql.Tx, entry *model.Entry) (bool, error) {
+func (s *Storage) entryExists(ctx context.Context, tx pgx.Tx, entry *model.Entry) (bool, error) {
 	var result bool
 
 	// Note: This query uses entries_feed_id_hash_key index (filtering on user_id is not necessary).
-	err := tx.QueryRow(`SELECT true FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`, entry.FeedID, entry.Hash).Scan(&result)
+	err := tx.QueryRow(ctx, `SELECT true FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`, entry.FeedID, entry.Hash).Scan(&result)
 
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && err != pgx.ErrNoRows {
 		return result, fmt.Errorf(`store: unable to check if entry exists: %v`, err)
 	}
 
 	return result, nil
 }
 
-func (s *Storage) getEntryIDByHash(tx *sql.Tx, feedID int64, entryHash string) (int64, error) {
-    var entryID int64
+func (s *Storage) getEntryIDByHash(ctx context.Context, tx pgx.Tx, feedID int64, entryHash string) (int64, error) {
+	var entryID int64
 
-    err := tx.QueryRow(
-        `SELECT id FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`,
-        feedID,
-        entryHash,
-    ).Scan(&entryID)
+	err := tx.QueryRow(
+		ctx,
+		`SELECT id FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`,
+		feedID,
+		entryHash,
+	).Scan(&entryID)
 
-    if err != nil {
-        return 0, fmt.Errorf(`store: unable to fetch entry ID: %v`, err)
-    }
+	if err != nil {
+		return 0, fmt.Errorf(`store: unable to fetch entry ID: %v`, err)
+	}
 
-    return entryID, nil
+	return entryID, nil
 }
 
 // InsertEntryForFeed inserts a single entry into a feed, optionally updating if it already exists.
 // Returns true if a new entry was created, false if an existing one was reused.
-func (s *Storage) InsertEntryForFeed(userID, feedID int64, entry *model.Entry) (bool, error) {
+func (s *Storage) InsertEntryForFeed(ctx context.Context, userID, feedID int64, entry *model.Entry) (bool, error) {
 	entry.UserID = userID
-    entry.FeedID = feedID
+	entry.FeedID = feedID
 
-    tx, err := s.db.Begin()
-    if err != nil {
-        return false, fmt.Errorf("store: unable to start transaction: %v", err)
-    }
-	defer tx.Rollback()
-
-	exists, err := s.entryExists(tx, entry)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
-    	return false, err
+		return false, fmt.Errorf("store: unable to start transaction: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	exists, err := s.entryExists(ctx, tx, entry)
+	if err != nil {
+		return false, err
 	}
 
 	if exists {
-    	entryID, err := s.getEntryIDByHash(tx, entry.FeedID, entry.Hash)
-    	if err != nil {
-        	return false, err
-    	}
-    	entry.ID = entryID
+		entryID, err := s.getEntryIDByHash(ctx, tx, entry.FeedID, entry.Hash)
+		if err != nil {
+			return false, err
+		}
+		entry.ID = entryID
 	} else {
-    	if err := s.createEntry(tx, entry); err != nil {
-        	return false, err
-    	}
+		if err := s.createEntry(ctx, tx, entry); err != nil {
+			return false, err
+		}
 	}
 
-    if err := tx.Commit(); err != nil {
-        return false, err
-    }
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
 
-    return !exists, nil
+	return !exists, nil
 }
 
-func (s *Storage) IsNewEntry(feedID int64, entryHash string) bool {
+func (s *Storage) IsNewEntry(ctx context.Context, feedID int64, entryHash string) bool {
 	var result bool
-	s.db.QueryRow(`SELECT true FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`, feedID, entryHash).Scan(&result)
+	s.db.QueryRow(ctx, `SELECT true FROM entries WHERE feed_id=$1 AND hash=$2 LIMIT 1`, feedID, entryHash).Scan(&result)
 	return !result
 }
 
-func (s *Storage) GetReadTime(feedID int64, entryHash string) int {
+func (s *Storage) GetReadTime(ctx context.Context, feedID int64, entryHash string) int {
 	var result int
 
 	// Note: This query uses entries_feed_id_hash_key index
 	s.db.QueryRow(
+		ctx,
 		`SELECT
 			reading_time
 		FROM
@@ -314,7 +319,7 @@ func (s *Storage) GetReadTime(feedID int64, entryHash string) int {
 }
 
 // cleanupRemovedEntriesNotInFeed deletes from the database entries marked as "removed" and not visible anymore in the feed.
-func (s *Storage) cleanupRemovedEntriesNotInFeed(feedID int64, entryHashes []string) error {
+func (s *Storage) cleanupRemovedEntriesNotInFeed(ctx context.Context, feedID int64, entryHashes []string) error {
 	query := `
 		DELETE FROM
 			entries
@@ -323,7 +328,7 @@ func (s *Storage) cleanupRemovedEntriesNotInFeed(feedID int64, entryHashes []str
 			status=$2 AND
 			NOT (hash=ANY($3))
 	`
-	if _, err := s.db.Exec(query, feedID, model.EntryStatusRemoved, pq.Array(entryHashes)); err != nil {
+	if _, err := s.db.Exec(ctx, query, feedID, model.EntryStatusRemoved, entryHashes); err != nil {
 		return fmt.Errorf(`store: unable to cleanup entries: %v`, err)
 	}
 
@@ -331,28 +336,23 @@ func (s *Storage) cleanupRemovedEntriesNotInFeed(feedID int64, entryHashes []str
 }
 
 // DeleteRemovedEntriesEnclosures deletes enclosures associated with entries marked as "removed".
-func (s *Storage) DeleteRemovedEntriesEnclosures() (int64, error) {
+func (s *Storage) DeleteRemovedEntriesEnclosures(ctx context.Context) (int64, error) {
 	query := `
 		DELETE FROM
 			enclosures
 		WHERE
 		 	enclosures.entry_id IN (SELECT id FROM entries WHERE status=$1)
 	`
-	result, err := s.db.Exec(query, model.EntryStatusRemoved)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRemoved)
 	if err != nil {
 		return 0, fmt.Errorf(`store: unable to delete enclosures from removed entries: %v`, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf(`store: unable to get the number of rows affected while deleting enclosures from removed entries: %v`, err)
-	}
-
-	return count, nil
+	return result.RowsAffected(), nil
 }
 
 // ClearRemovedEntriesContent clears the content fields of entries marked as "removed", keeping only their metadata.
-func (s *Storage) ClearRemovedEntriesContent(limit int) (int64, error) {
+func (s *Storage) ClearRemovedEntriesContent(ctx context.Context, limit int) (int64, error) {
 	query := `
 		UPDATE
 			entries
@@ -372,35 +372,30 @@ func (s *Storage) ClearRemovedEntriesContent(limit int) (int64, error) {
 		)
 	`
 
-	result, err := s.db.Exec(query, model.EntryStatusRemoved, limit)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRemoved, limit)
 	if err != nil {
 		return 0, fmt.Errorf(`store: unable to clear content from removed entries: %v`, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf(`store: unable to get the number of rows affected while clearing content from removed entries: %v`, err)
-	}
-
-	return count, nil
+	return result.RowsAffected(), nil
 }
 
 // RefreshFeedEntries updates feed entries while refreshing a feed.
-func (s *Storage) RefreshFeedEntries(userID, feedID int64, entries model.Entries, updateExistingEntries bool) (newEntries model.Entries, err error) {
+func (s *Storage) RefreshFeedEntries(ctx context.Context, userID, feedID int64, entries model.Entries, updateExistingEntries bool) (newEntries model.Entries, err error) {
 	entryHashes := make([]string, 0, len(entries))
 
 	for _, entry := range entries {
 		entry.UserID = userID
 		entry.FeedID = feedID
 
-		tx, err := s.db.Begin()
+		tx, err := s.db.Begin(ctx)
 		if err != nil {
 			return nil, fmt.Errorf(`store: unable to start transaction: %v`, err)
 		}
 
-		entryExists, err := s.entryExists(tx, entry)
+		entryExists, err := s.entryExists(ctx, tx, entry)
 		if err != nil {
-			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
 				return nil, fmt.Errorf(`store: unable to rollback transaction: %v (rolled back due to: %v)`, rollbackErr, err)
 			}
 			return nil, err
@@ -408,23 +403,23 @@ func (s *Storage) RefreshFeedEntries(userID, feedID int64, entries model.Entries
 
 		if entryExists {
 			if updateExistingEntries {
-				err = s.updateEntry(tx, entry)
+				err = s.updateEntry(ctx, tx, entry)
 			}
 		} else {
-			err = s.createEntry(tx, entry)
+			err = s.createEntry(ctx, tx, entry)
 			if err == nil {
 				newEntries = append(newEntries, entry)
 			}
 		}
 
 		if err != nil {
-			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
 				return nil, fmt.Errorf(`store: unable to rollback transaction: %v (rolled back due to: %v)`, rollbackErr, err)
 			}
 			return nil, err
 		}
 
-		if err := tx.Commit(); err != nil {
+		if err := tx.Commit(ctx); err != nil {
 			return nil, fmt.Errorf(`store: unable to commit transaction: %v`, err)
 		}
 
@@ -432,7 +427,7 @@ func (s *Storage) RefreshFeedEntries(userID, feedID int64, entries model.Entries
 	}
 
 	go func() {
-		if err := s.cleanupRemovedEntriesNotInFeed(feedID, entryHashes); err != nil {
+		if err := s.cleanupRemovedEntriesNotInFeed(context.Background(), feedID, entryHashes); err != nil {
 			slog.Error("Unable to cleanup removed entries",
 				slog.Int64("user_id", userID),
 				slog.Int64("feed_id", feedID),
@@ -445,7 +440,7 @@ func (s *Storage) RefreshFeedEntries(userID, feedID int64, entries model.Entries
 }
 
 // ArchiveEntries changes the status of entries to "removed" after the interval (24h minimum).
-func (s *Storage) ArchiveEntries(status string, interval time.Duration, limit int) (int64, error) {
+func (s *Storage) ArchiveEntries(ctx context.Context, status string, interval time.Duration, limit int) (int64, error) {
 	if interval < 0 || limit <= 0 {
 		return 0, nil
 	}
@@ -473,21 +468,16 @@ func (s *Storage) ArchiveEntries(status string, interval time.Duration, limit in
 
 	days := max(int(interval/(24*time.Hour)), 1)
 
-	result, err := s.db.Exec(query, model.EntryStatusRemoved, status, fmt.Sprintf("%d days", days), limit)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRemoved, status, fmt.Sprintf("%d days", days), limit)
 	if err != nil {
 		return 0, fmt.Errorf(`store: unable to archive %s entries: %v`, status, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf(`store: unable to get the number of rows affected: %v`, err)
-	}
-
-	return count, nil
+	return result.RowsAffected(), nil
 }
 
 // SetEntriesStatus update the status of the given list of entries.
-func (s *Storage) SetEntriesStatus(userID int64, entryIDs []int64, status string) error {
+func (s *Storage) SetEntriesStatus(ctx context.Context, userID int64, entryIDs []int64, status string) error {
 	// Entries that have the model.EntryStatusRemoved status are immutable.
 	query := `
 		UPDATE
@@ -500,15 +490,15 @@ func (s *Storage) SetEntriesStatus(userID int64, entryIDs []int64, status string
 			id=ANY($3) AND
 			status!=$4
 		`
-	if _, err := s.db.Exec(query, status, userID, pq.Array(entryIDs), model.EntryStatusRemoved); err != nil {
+	if _, err := s.db.Exec(ctx, query, status, userID, entryIDs, model.EntryStatusRemoved); err != nil {
 		return fmt.Errorf(`store: unable to update entries statuses %v: %v`, entryIDs, err)
 	}
 
 	return nil
 }
 
-func (s *Storage) SetEntriesStatusCount(userID int64, entryIDs []int64, status string) (int, error) {
-	if err := s.SetEntriesStatus(userID, entryIDs, status); err != nil {
+func (s *Storage) SetEntriesStatusCount(ctx context.Context, userID int64, entryIDs []int64, status string) (int, error) {
+	if err := s.SetEntriesStatus(ctx, userID, entryIDs, status); err != nil {
 		return 0, err
 	}
 
@@ -522,7 +512,7 @@ func (s *Storage) SetEntriesStatusCount(userID int64, entryIDs []int64, status s
 			AND NOT f.hide_globally
 			AND NOT c.hide_globally
 	`
-	row := s.db.QueryRow(query, userID, pq.Array(entryIDs))
+	row := s.db.QueryRow(ctx, query, userID, entryIDs)
 	visible := 0
 	if err := row.Scan(&visible); err != nil {
 		return 0, fmt.Errorf(`store: unable to query entries visibility %v: %v`, entryIDs, err)
@@ -532,19 +522,14 @@ func (s *Storage) SetEntriesStatusCount(userID int64, entryIDs []int64, status s
 }
 
 // SetEntriesStarredState updates the starred state for the given list of entries.
-func (s *Storage) SetEntriesStarredState(userID int64, entryIDs []int64, starred bool) error {
+func (s *Storage) SetEntriesStarredState(ctx context.Context, userID int64, entryIDs []int64, starred bool) error {
 	query := `UPDATE entries SET starred=$1, changed_at=now() WHERE user_id=$2 AND id=ANY($3)`
-	result, err := s.db.Exec(query, starred, userID, pq.Array(entryIDs))
+	result, err := s.db.Exec(ctx, query, starred, userID, entryIDs)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update the starred state %v: %v`, entryIDs, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf(`store: unable to update these entries %v: %v`, entryIDs, err)
-	}
-
-	if count == 0 {
+	if result.RowsAffected() == 0 {
 		return errors.New(`store: nothing has been updated`)
 	}
 
@@ -552,19 +537,14 @@ func (s *Storage) SetEntriesStarredState(userID int64, entryIDs []int64, starred
 }
 
 // ToggleStarred toggles entry starred value.
-func (s *Storage) ToggleStarred(userID int64, entryID int64) error {
+func (s *Storage) ToggleStarred(ctx context.Context, userID int64, entryID int64) error {
 	query := `UPDATE entries SET starred = NOT starred, changed_at=now() WHERE user_id=$1 AND id=$2`
-	result, err := s.db.Exec(query, userID, entryID)
+	result, err := s.db.Exec(ctx, query, userID, entryID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to toggle starred flag for entry #%d: %v`, entryID, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf(`store: unable to toggle starred flag for entry #%d: %v`, entryID, err)
-	}
-
-	if count == 0 {
+	if result.RowsAffected() == 0 {
 		return errors.New(`store: nothing has been updated`)
 	}
 
@@ -572,7 +552,7 @@ func (s *Storage) ToggleStarred(userID int64, entryID int64) error {
 }
 
 // FlushHistory changes all entries with the status "read" to "removed".
-func (s *Storage) FlushHistory(userID int64) error {
+func (s *Storage) FlushHistory(ctx context.Context, userID int64) error {
 	query := `
 		UPDATE
 			entries
@@ -582,7 +562,7 @@ func (s *Storage) FlushHistory(userID int64) error {
 		WHERE
 			user_id=$2 AND status=$3 AND starred is false AND share_code=''
 	`
-	_, err := s.db.Exec(query, model.EntryStatusRemoved, userID, model.EntryStatusRead)
+	_, err := s.db.Exec(ctx, query, model.EntryStatusRemoved, userID, model.EntryStatusRead)
 	if err != nil {
 		return fmt.Errorf(`store: unable to flush history: %v`, err)
 	}
@@ -591,24 +571,23 @@ func (s *Storage) FlushHistory(userID int64) error {
 }
 
 // MarkAllAsRead updates all user entries to the read status.
-func (s *Storage) MarkAllAsRead(userID int64) error {
+func (s *Storage) MarkAllAsRead(ctx context.Context, userID int64) error {
 	query := `UPDATE entries SET status=$1, changed_at=now() WHERE user_id=$2 AND status=$3`
-	result, err := s.db.Exec(query, model.EntryStatusRead, userID, model.EntryStatusUnread)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRead, userID, model.EntryStatusUnread)
 	if err != nil {
 		return fmt.Errorf(`store: unable to mark all entries as read: %v`, err)
 	}
 
-	count, _ := result.RowsAffected()
 	slog.Debug("Marked all entries as read",
 		slog.Int64("user_id", userID),
-		slog.Int64("nb_entries", count),
+		slog.Int64("nb_entries", result.RowsAffected()),
 	)
 
 	return nil
 }
 
 // MarkAllAsReadBeforeDate updates all user entries to the read status before the given date.
-func (s *Storage) MarkAllAsReadBeforeDate(userID int64, before time.Time) error {
+func (s *Storage) MarkAllAsReadBeforeDate(ctx context.Context, userID int64, before time.Time) error {
 	query := `
 		UPDATE
 			entries
@@ -618,21 +597,20 @@ func (s *Storage) MarkAllAsReadBeforeDate(userID int64, before time.Time) error 
 		WHERE
 			user_id=$2 AND status=$3 AND published_at < $4
 	`
-	result, err := s.db.Exec(query, model.EntryStatusRead, userID, model.EntryStatusUnread, before)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRead, userID, model.EntryStatusUnread, before)
 	if err != nil {
 		return fmt.Errorf(`store: unable to mark all entries as read before %s: %v`, before.Format(time.RFC3339), err)
 	}
-	count, _ := result.RowsAffected()
 	slog.Debug("Marked all entries as read before date",
 		slog.Int64("user_id", userID),
-		slog.Int64("nb_entries", count),
+		slog.Int64("nb_entries", result.RowsAffected()),
 		slog.String("before", before.Format(time.RFC3339)),
 	)
 	return nil
 }
 
 // MarkGloballyVisibleFeedsAsRead updates all user entries to the read status.
-func (s *Storage) MarkGloballyVisibleFeedsAsRead(userID int64) error {
+func (s *Storage) MarkGloballyVisibleFeedsAsRead(ctx context.Context, userID int64) error {
 	query := `
 		UPDATE
 			entries
@@ -647,22 +625,21 @@ func (s *Storage) MarkGloballyVisibleFeedsAsRead(userID int64) error {
 			AND entries.status=$3
 			AND feeds.hide_globally=$4
 	`
-	result, err := s.db.Exec(query, model.EntryStatusRead, userID, model.EntryStatusUnread, false)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRead, userID, model.EntryStatusUnread, false)
 	if err != nil {
 		return fmt.Errorf(`store: unable to mark globally visible feeds as read: %v`, err)
 	}
 
-	count, _ := result.RowsAffected()
 	slog.Debug("Marked globally visible feed entries as read",
 		slog.Int64("user_id", userID),
-		slog.Int64("nb_entries", count),
+		slog.Int64("nb_entries", result.RowsAffected()),
 	)
 
 	return nil
 }
 
 // MarkFeedAsRead updates all feed entries to the read status.
-func (s *Storage) MarkFeedAsRead(userID, feedID int64, before time.Time) error {
+func (s *Storage) MarkFeedAsRead(ctx context.Context, userID, feedID int64, before time.Time) error {
 	query := `
 		UPDATE
 			entries
@@ -672,16 +649,15 @@ func (s *Storage) MarkFeedAsRead(userID, feedID int64, before time.Time) error {
 		WHERE
 			user_id=$2 AND feed_id=$3 AND status=$4 AND published_at < $5
 	`
-	result, err := s.db.Exec(query, model.EntryStatusRead, userID, feedID, model.EntryStatusUnread, before)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRead, userID, feedID, model.EntryStatusUnread, before)
 	if err != nil {
 		return fmt.Errorf(`store: unable to mark feed entries as read: %v`, err)
 	}
 
-	count, _ := result.RowsAffected()
 	slog.Debug("Marked feed entries as read",
 		slog.Int64("user_id", userID),
 		slog.Int64("feed_id", feedID),
-		slog.Int64("nb_entries", count),
+		slog.Int64("nb_entries", result.RowsAffected()),
 		slog.String("before", before.Format(time.RFC3339)),
 	)
 
@@ -689,7 +665,7 @@ func (s *Storage) MarkFeedAsRead(userID, feedID int64, before time.Time) error {
 }
 
 // MarkCategoryAsRead updates all category entries to the read status.
-func (s *Storage) MarkCategoryAsRead(userID, categoryID int64, before time.Time) error {
+func (s *Storage) MarkCategoryAsRead(ctx context.Context, userID, categoryID int64, before time.Time) error {
 	query := `
 		UPDATE
 			entries
@@ -709,16 +685,15 @@ func (s *Storage) MarkCategoryAsRead(userID, categoryID int64, before time.Time)
 		AND
 			feeds.category_id=$5
 	`
-	result, err := s.db.Exec(query, model.EntryStatusRead, userID, model.EntryStatusUnread, before, categoryID)
+	result, err := s.db.Exec(ctx, query, model.EntryStatusRead, userID, model.EntryStatusUnread, before, categoryID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to mark category entries as read: %v`, err)
 	}
 
-	count, _ := result.RowsAffected()
 	slog.Debug("Marked category entries as read",
 		slog.Int64("user_id", userID),
 		slog.Int64("category_id", categoryID),
-		slog.Int64("nb_entries", count),
+		slog.Int64("nb_entries", result.RowsAffected()),
 		slog.String("before", before.Format(time.RFC3339)),
 	)
 
@@ -727,9 +702,9 @@ func (s *Storage) MarkCategoryAsRead(userID, categoryID int64, before time.Time)
 
 // EntryShareCode returns the share code of the provided entry.
 // It generates a new one if not already defined.
-func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string, err error) {
+func (s *Storage) EntryShareCode(ctx context.Context, userID int64, entryID int64) (shareCode string, err error) {
 	query := `SELECT share_code FROM entries WHERE user_id=$1 AND id=$2`
-	err = s.db.QueryRow(query, userID, entryID).Scan(&shareCode)
+	err = s.db.QueryRow(ctx, query, userID, entryID).Scan(&shareCode)
 	if err != nil {
 		err = fmt.Errorf(`store: unable to get share code for entry #%d: %v`, entryID, err)
 		return
@@ -739,7 +714,7 @@ func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string,
 		shareCode = crypto.GenerateRandomStringHex(20)
 
 		query = `UPDATE entries SET share_code = $1 WHERE user_id=$2 AND id=$3`
-		_, err = s.db.Exec(query, shareCode, userID, entryID)
+		_, err = s.db.Exec(ctx, query, shareCode, userID, entryID)
 		if err != nil {
 			err = fmt.Errorf(`store: unable to set share code for entry #%d: %v`, entryID, err)
 			return
@@ -750,9 +725,9 @@ func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string,
 }
 
 // UnshareEntry removes the share code for the given entry.
-func (s *Storage) UnshareEntry(userID int64, entryID int64) (err error) {
+func (s *Storage) UnshareEntry(ctx context.Context, userID int64, entryID int64) (err error) {
 	query := `UPDATE entries SET share_code='' WHERE user_id=$1 AND id=$2`
-	_, err = s.db.Exec(query, userID, entryID)
+	_, err = s.db.Exec(ctx, query, userID, entryID)
 	if err != nil {
 		err = fmt.Errorf(`store: unable to remove share code for entry #%d: %v`, entryID, err)
 	}

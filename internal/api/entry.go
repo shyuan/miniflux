@@ -25,7 +25,8 @@ import (
 )
 
 func (h *handler) getEntryFromBuilder(w http.ResponseWriter, r *http.Request, b *storage.EntryQueryBuilder) {
-	entry, err := b.GetEntry()
+	ctx := r.Context()
+	entry, err := b.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -90,6 +91,7 @@ func (h *handler) getEntries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) findEntries(w http.ResponseWriter, r *http.Request, feedID int64, categoryID int64) {
+	ctx := r.Context()
 	statuses := request.QueryStringParamList(r, "status")
 	for _, status := range statuses {
 		if err := validator.ValidateEntryStatus(status); err != nil {
@@ -119,13 +121,13 @@ func (h *handler) findEntries(w http.ResponseWriter, r *http.Request, feedID int
 
 	userID := request.UserID(r)
 	categoryID = request.QueryInt64Param(r, "category_id", categoryID)
-	if categoryID > 0 && !h.store.CategoryIDExists(userID, categoryID) {
+	if categoryID > 0 && !h.store.CategoryIDExists(ctx, userID, categoryID) {
 		json.BadRequest(w, r, errors.New("invalid category ID"))
 		return
 	}
 
 	feedID = request.QueryInt64Param(r, "feed_id", feedID)
-	if feedID > 0 && !h.store.FeedExists(userID, feedID) {
+	if feedID > 0 && !h.store.FeedExists(ctx, userID, feedID) {
 		json.BadRequest(w, r, errors.New("invalid feed ID"))
 		return
 	}
@@ -153,13 +155,13 @@ func (h *handler) findEntries(w http.ResponseWriter, r *http.Request, feedID int
 
 	configureFilters(builder, r)
 
-	entries, err := builder.GetEntries()
+	entries, err := builder.GetEntries(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	count, err := builder.CountEntries()
+	count, err := builder.CountEntries(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -173,6 +175,7 @@ func (h *handler) findEntries(w http.ResponseWriter, r *http.Request, feedID int
 }
 
 func (h *handler) setEntryStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var entriesStatusUpdateRequest model.EntriesStatusUpdateRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&entriesStatusUpdateRequest); err != nil {
 		json.BadRequest(w, r, err)
@@ -184,7 +187,7 @@ func (h *handler) setEntryStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.SetEntriesStatus(request.UserID(r), entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status); err != nil {
+	if err := h.store.SetEntriesStatus(ctx, request.UserID(r), entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -193,8 +196,9 @@ func (h *handler) setEntryStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) toggleStarred(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
-	if err := h.store.ToggleStarred(request.UserID(r), entryID); err != nil {
+	if err := h.store.ToggleStarred(ctx, request.UserID(r), entryID); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -203,17 +207,18 @@ func (h *handler) toggleStarred(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) saveEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
 	builder := h.store.NewEntryQueryBuilder(request.UserID(r))
 	builder.WithEntryID(entryID)
 	builder.WithoutStatus(model.EntryStatusRemoved)
 
-	if !h.store.HasSaveEntry(request.UserID(r)) {
+	if !h.store.HasSaveEntry(ctx, request.UserID(r)) {
 		json.BadRequest(w, r, errors.New("no third-party integration enabled"))
 		return
 	}
 
-	entry, err := builder.GetEntry()
+	entry, err := builder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -224,7 +229,7 @@ func (h *handler) saveEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	settings, err := h.store.Integration(request.UserID(r))
+	settings, err := h.store.Integration(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -236,6 +241,7 @@ func (h *handler) saveEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var entryUpdateRequest model.EntryUpdateRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&entryUpdateRequest); err != nil {
 		json.BadRequest(w, r, err)
@@ -254,7 +260,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 	entryBuilder.WithEntryID(entryID)
 	entryBuilder.WithoutStatus(model.EntryStatusRemoved)
 
-	entry, err := entryBuilder.GetEntry()
+	entry, err := entryBuilder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -265,7 +271,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.UserByID(loggedUserID)
+	user, err := h.store.UserByID(ctx, loggedUserID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -286,7 +292,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 		entry.ReadingTime = readingtime.EstimateReadingTime(entry.Content, user.DefaultReadingSpeed, user.CJKReadingSpeed)
 	}
 
-	if err := h.store.UpdateEntryTitleAndContent(entry); err != nil {
+	if err := h.store.UpdateEntryTitleAndContent(ctx, entry); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -295,6 +301,7 @@ func (h *handler) updateEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) importFeedEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	feedID := request.RouteInt64Param(r, "feedID")
 
@@ -303,7 +310,7 @@ func (h *handler) importFeedEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.store.FeedExists(userID, feedID) {
+	if !h.store.FeedExists(ctx, userID, feedID) {
 		json.BadRequest(w, r, errors.New("feed does not exist"))
 		return
 	}
@@ -352,7 +359,7 @@ func (h *handler) importFeedEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	entry.Hash = crypto.HashFromBytes([]byte(hashInput))
 
-	user, err := h.store.UserByID(userID)
+	user, err := h.store.UserByID(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -371,20 +378,20 @@ func (h *handler) importFeedEntry(w http.ResponseWriter, r *http.Request) {
 		entry.ReadingTime = readingtime.EstimateReadingTime(entry.Content, user.DefaultReadingSpeed, user.CJKReadingSpeed)
 	}
 
-	created, err := h.store.InsertEntryForFeed(userID, feedID, entry)
+	created, err := h.store.InsertEntryForFeed(ctx, userID, feedID, entry)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	if err := h.store.SetEntriesStatus(userID, []int64{entry.ID}, req.Status); err != nil {
+	if err := h.store.SetEntriesStatus(ctx, userID, []int64{entry.ID}, req.Status); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 	entry.Status = req.Status
 
 	if req.Starred {
-		if err := h.store.SetEntriesStarredState(userID, []int64{entry.ID}, true); err != nil {
+		if err := h.store.SetEntriesStarredState(ctx, userID, []int64{entry.ID}, true); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
@@ -399,6 +406,7 @@ func (h *handler) importFeedEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	loggedUserID := request.UserID(r)
 	entryID := request.RouteInt64Param(r, "entryID")
 
@@ -406,7 +414,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 	entryBuilder.WithEntryID(entryID)
 	entryBuilder.WithoutStatus(model.EntryStatusRemoved)
 
-	entry, err := entryBuilder.GetEntry()
+	entry, err := entryBuilder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -417,7 +425,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.UserByID(loggedUserID)
+	user, err := h.store.UserByID(ctx, loggedUserID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -430,7 +438,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 
 	feedBuilder := storage.NewFeedQueryBuilder(h.store, loggedUserID)
 	feedBuilder.WithFeedID(entry.FeedID)
-	feed, err := feedBuilder.GetFeed()
+	feed, err := feedBuilder.GetFeed(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -448,7 +456,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 
 	shouldUpdateContent := request.QueryBoolParam(r, "update_content", false)
 	if shouldUpdateContent {
-		if err := h.store.UpdateEntryTitleAndContent(entry); err != nil {
+		if err := h.store.UpdateEntryTitleAndContent(ctx, entry); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
@@ -458,8 +466,9 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) flushHistory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	loggedUserID := request.UserID(r)
-	go h.store.FlushHistory(loggedUserID)
+	go h.store.FlushHistory(ctx, loggedUserID)
 	json.Accepted(w, r)
 }
 

@@ -12,14 +12,15 @@ import (
 )
 
 func (h *handler) removeCategory(w http.ResponseWriter, r *http.Request) {
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
 	categoryID := request.RouteInt64Param(r, "categoryID")
-	category, err := h.store.Category(request.UserID(r), categoryID)
+	category, err := h.store.Category(ctx, request.UserID(r), categoryID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -30,7 +31,7 @@ func (h *handler) removeCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.RemoveCategory(user.ID, category.ID); err != nil {
+	if err := h.store.RemoveCategory(ctx, user.ID, category.ID); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

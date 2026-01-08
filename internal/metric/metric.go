@@ -4,6 +4,7 @@
 package metric // import "miniflux.app/v2/internal/metric"
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -163,29 +164,30 @@ func NewCollector(store *storage.Storage, refreshInterval time.Duration) *collec
 
 // GatherStorageMetrics polls the database to fetch metrics.
 func (c *collector) GatherStorageMetrics() {
+	ctx := context.Background()
 	for range time.Tick(c.refreshInterval) {
 		slog.Debug("Collecting metrics from the database")
 
-		usersGauge.Set(float64(c.store.CountUsers()))
-		brokenFeedsGauge.Set(float64(c.store.CountAllFeedsWithErrors()))
+		usersGauge.Set(float64(c.store.CountUsers(ctx)))
+		brokenFeedsGauge.Set(float64(c.store.CountAllFeedsWithErrors(ctx)))
 
-		feedsCount := c.store.CountAllFeeds()
+		feedsCount := c.store.CountAllFeeds(ctx)
 		for status, count := range feedsCount {
 			feedsGauge.WithLabelValues(status).Set(float64(count))
 		}
 
-		entriesCount := c.store.CountAllEntries()
+		entriesCount := c.store.CountAllEntries(ctx)
 		for status, count := range entriesCount {
 			entriesGauge.WithLabelValues(status).Set(float64(count))
 		}
 
 		dbStats := c.store.DBStats()
-		dbOpenConnectionsGauge.Set(float64(dbStats.OpenConnections))
-		dbConnectionsInUseGauge.Set(float64(dbStats.InUse))
-		dbConnectionsIdleGauge.Set(float64(dbStats.Idle))
-		dbConnectionsWaitCountGauge.Set(float64(dbStats.WaitCount))
-		dbConnectionsMaxIdleClosedGauge.Set(float64(dbStats.MaxIdleClosed))
-		dbConnectionsMaxIdleTimeClosedGauge.Set(float64(dbStats.MaxIdleTimeClosed))
-		dbConnectionsMaxLifetimeClosedGauge.Set(float64(dbStats.MaxLifetimeClosed))
+		dbOpenConnectionsGauge.Set(float64(dbStats.TotalConns()))
+		dbConnectionsInUseGauge.Set(float64(dbStats.AcquiredConns()))
+		dbConnectionsIdleGauge.Set(float64(dbStats.IdleConns()))
+		dbConnectionsWaitCountGauge.Set(float64(dbStats.EmptyAcquireCount()))
+		dbConnectionsMaxIdleClosedGauge.Set(float64(dbStats.MaxConns()))
+		dbConnectionsMaxIdleTimeClosedGauge.Set(float64(dbStats.CanceledAcquireCount()))
+		dbConnectionsMaxLifetimeClosedGauge.Set(float64(dbStats.ConstructingConns()))
 	}
 }

@@ -4,14 +4,16 @@
 package cli // import "miniflux.app/v2/internal/cli"
 
 import (
+	"context"
 	"fmt"
 
 	"miniflux.app/v2/internal/storage"
 )
 
 func flushSessions(store *storage.Storage) {
+	ctx := context.Background()
 	fmt.Println("Flushing all sessions (disconnect users)")
-	if err := store.FlushAllSessions(); err != nil {
+	if err := store.FlushAllSessions(ctx); err != nil {
 		printErrorAndExit(err)
 	}
 }

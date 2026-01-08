@@ -4,6 +4,7 @@
 package view // import "miniflux.app/v2/internal/ui/view"
 
 import (
+	"context"
 	"net/http"
 
 	"miniflux.app/v2/internal/config"
@@ -33,12 +34,22 @@ func (v *view) Render(template string) []byte {
 
 // New returns a new view with default parameters.
 func New(tpl *template.Engine, r *http.Request, sess *session.Session) *view {
+	ctx := r.Context()
+	return newView(ctx, tpl, r, sess)
+}
+
+// NewWithContext returns a new view with default parameters using the provided context.
+func NewWithContext(ctx context.Context, tpl *template.Engine, r *http.Request, sess *session.Session) *view {
+	return newView(ctx, tpl, r, sess)
+}
+
+func newView(ctx context.Context, tpl *template.Engine, r *http.Request, sess *session.Session) *view {
 	theme := request.UserTheme(r)
 	return &view{tpl, r, map[string]any{
 		"menu":              "",
 		"csrf":              request.CSRF(r),
-		"flashMessage":      sess.FlashMessage(request.FlashMessage(r)),
-		"flashErrorMessage": sess.FlashErrorMessage(request.FlashErrorMessage(r)),
+		"flashMessage":      sess.FlashMessage(ctx, request.FlashMessage(r)),
+		"flashErrorMessage": sess.FlashErrorMessage(ctx, request.FlashErrorMessage(r)),
 		"theme":             theme,
 		"language":          request.UserLanguage(r),
 		"theme_checksum":    static.StylesheetBundles[theme].Checksum,

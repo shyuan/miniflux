@@ -16,6 +16,7 @@ import (
 )
 
 func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 
 	var apiKeyCreationRequest model.APIKeyCreationRequest
@@ -24,12 +25,12 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if validationErr := validator.ValidateAPIKeyCreation(h.store, userID, &apiKeyCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateAPIKeyCreation(ctx, h.store, userID, &apiKeyCreationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
-	apiKey, err := h.store.CreateAPIKey(userID, apiKeyCreationRequest.Description)
+	apiKey, err := h.store.CreateAPIKey(ctx, userID, apiKeyCreationRequest.Description)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -39,8 +40,9 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getAPIKeys(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
-	apiKeys, err := h.store.APIKeys(userID)
+	apiKeys, err := h.store.APIKeys(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -49,10 +51,11 @@ func (h *handler) getAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	apiKeyID := request.RouteInt64Param(r, "apiKeyID")
 
-	if err := h.store.DeleteAPIKey(userID, apiKeyID); err != nil {
+	if err := h.store.DeleteAPIKey(ctx, userID, apiKeyID); err != nil {
 		if errors.Is(err, storage.ErrAPIKeyNotFound) {
 			json.NotFound(w, r)
 			return

@@ -67,36 +67,37 @@ func (h *handler) oauth2Callback(w http.ResponseWriter, r *http.Request) {
 	printer := locale.NewPrinter(request.UserLanguage(r))
 	sess := session.New(h.store, request.SessionID(r))
 
+	ctx := r.Context()
 	if request.IsAuthenticated(r) {
-		loggedUser, err := h.store.UserByID(request.UserID(r))
+		loggedUser, err := h.store.UserByID(ctx, request.UserID(r))
 		if err != nil {
 			html.ServerError(w, r, err)
 			return
 		}
 
-		if h.store.AnotherUserWithFieldExists(loggedUser.ID, profile.Key, profile.ID) {
+		if h.store.AnotherUserWithFieldExists(ctx, loggedUser.ID, profile.Key, profile.ID) {
 			slog.Error("Oauth2 user cannot be associated because it is already associated with another user",
 				slog.Int64("user_id", loggedUser.ID),
 				slog.String("oauth2_provider", provider),
 				slog.String("oauth2_profile_id", profile.ID),
 			)
-			sess.NewFlashErrorMessage(printer.Print("error.duplicate_linked_account"))
+			sess.NewFlashErrorMessage(ctx, printer.Print("error.duplicate_linked_account"))
 			html.Redirect(w, r, route.Path(h.router, "settings"))
 			return
 		}
 
 		authProvider.PopulateUserWithProfileID(loggedUser, profile)
-		if err := h.store.UpdateUser(loggedUser); err != nil {
+		if err := h.store.UpdateUser(ctx, loggedUser); err != nil {
 			html.ServerError(w, r, err)
 			return
 		}
 
-		sess.NewFlashMessage(printer.Print("alert.account_linked"))
+		sess.NewFlashMessage(ctx, printer.Print("alert.account_linked"))
 		html.Redirect(w, r, route.Path(h.router, "settings"))
 		return
 	}
 
-	user, err := h.store.UserByField(profile.Key, profile.ID)
+	user, err := h.store.UserByField(ctx, profile.Key, profile.ID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -108,7 +109,7 @@ func (h *handler) oauth2Callback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if h.store.UserExists(profile.Username) {
+		if h.store.UserExists(ctx, profile.Username) {
 			html.BadRequest(w, r, errors.New(printer.Print("error.user_already_exists")))
 			return
 		}
@@ -116,7 +117,7 @@ func (h *handler) oauth2Callback(w http.ResponseWriter, r *http.Request) {
 		userCreationRequest := &model.UserCreationRequest{Username: profile.Username}
 		authProvider.PopulateUserCreationWithProfileID(userCreationRequest, profile)
 
-		user, err = h.store.CreateUser(userCreationRequest)
+		user, err = h.store.CreateUser(ctx, userCreationRequest)
 		if err != nil {
 			html.ServerError(w, r, err)
 			return
@@ -124,7 +125,7 @@ func (h *handler) oauth2Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clientIP := request.ClientIP(r)
-	sessionToken, _, err := h.store.CreateUserSessionFromUsername(user.Username, r.UserAgent(), clientIP)
+	sessionToken, _, err := h.store.CreateUserSessionFromUsername(ctx, user.Username, r.UserAgent(), clientIP)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -138,9 +139,9 @@ func (h *handler) oauth2Callback(w http.ResponseWriter, r *http.Request) {
 		slog.String("username", user.Username),
 	)
 
-	h.store.SetLastLogin(user.ID)
-	sess.SetLanguage(user.Language)
-	sess.SetTheme(user.Theme)
+	h.store.SetLastLogin(ctx, user.ID)
+	sess.SetLanguage(ctx, user.Language)
+	sess.SetTheme(ctx, user.Theme)
 
 	http.SetCookie(w, cookie.New(
 		cookie.CookieUserSessionID,

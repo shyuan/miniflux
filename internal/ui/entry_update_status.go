@@ -14,6 +14,7 @@ import (
 )
 
 func (h *handler) updateEntriesStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var entriesStatusUpdateRequest model.EntriesStatusUpdateRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&entriesStatusUpdateRequest); err != nil {
 		json.BadRequest(w, r, err)
@@ -25,7 +26,7 @@ func (h *handler) updateEntriesStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count, err := h.store.SetEntriesStatusCount(request.UserID(r), entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status)
+	count, err := h.store.SetEntriesStatusCount(ctx, request.UserID(r), entriesStatusUpdateRequest.EntryIDs, entriesStatusUpdateRequest.Status)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

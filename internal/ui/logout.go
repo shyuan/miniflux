@@ -15,17 +15,18 @@ import (
 )
 
 func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	sess := session.New(h.store, request.SessionID(r))
-	user, err := h.store.UserByID(request.UserID(r))
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	sess.SetLanguage(user.Language)
-	sess.SetTheme(user.Theme)
+	sess.SetLanguage(ctx, user.Language)
+	sess.SetTheme(ctx, user.Theme)
 
-	if err := h.store.RemoveUserSessionByToken(user.ID, request.UserSessionToken(r)); err != nil {
+	if err := h.store.RemoveUserSessionByToken(ctx, user.ID, request.UserSessionToken(r)); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

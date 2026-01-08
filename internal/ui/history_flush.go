@@ -11,7 +11,8 @@ import (
 )
 
 func (h *handler) flushHistory(w http.ResponseWriter, r *http.Request) {
-	err := h.store.FlushHistory(request.UserID(r))
+	ctx := r.Context()
+	err := h.store.FlushHistory(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

@@ -4,6 +4,7 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strconv"
@@ -114,9 +115,9 @@ func (f *FeedQueryBuilder) buildSorting() string {
 }
 
 // GetFeed returns a single feed that match the condition.
-func (f *FeedQueryBuilder) GetFeed() (*model.Feed, error) {
+func (f *FeedQueryBuilder) GetFeed(ctx context.Context) (*model.Feed, error) {
 	f.limit = 1
-	feeds, err := f.GetFeeds()
+	feeds, err := f.GetFeeds(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +130,7 @@ func (f *FeedQueryBuilder) GetFeed() (*model.Feed, error) {
 }
 
 // GetFeeds returns a list of feeds that match the condition.
-func (f *FeedQueryBuilder) GetFeeds() (model.Feeds, error) {
+func (f *FeedQueryBuilder) GetFeeds(ctx context.Context) (model.Feeds, error) {
 	var query = `
 		SELECT
 			f.id,
@@ -193,13 +194,13 @@ func (f *FeedQueryBuilder) GetFeeds() (model.Feeds, error) {
 
 	query = fmt.Sprintf(query, f.buildCondition(), f.buildSorting())
 
-	rows, err := f.store.db.Query(query, f.args...)
+	rows, err := f.store.db.Query(ctx, query, f.args...)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to fetch feeds: %w`, err)
 	}
 	defer rows.Close()
 
-	readCounters, unreadCounters, err := f.fetchFeedCounter()
+	readCounters, unreadCounters, err := f.fetchFeedCounter(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +292,7 @@ func (f *FeedQueryBuilder) GetFeeds() (model.Feeds, error) {
 	return feeds, nil
 }
 
-func (f *FeedQueryBuilder) fetchFeedCounter() (unreadCounters map[int64]int, readCounters map[int64]int, err error) {
+func (f *FeedQueryBuilder) fetchFeedCounter(ctx context.Context) (unreadCounters map[int64]int, readCounters map[int64]int, err error) {
 	if !f.withCounters {
 		return nil, nil, nil
 	}
@@ -314,7 +315,7 @@ func (f *FeedQueryBuilder) fetchFeedCounter() (unreadCounters map[int64]int, rea
 	}
 	query = fmt.Sprintf(query, join, f.buildCounterCondition())
 
-	rows, err := f.store.db.Query(query, f.counterArgs...)
+	rows, err := f.store.db.Query(ctx, query, f.counterArgs...)
 	if err != nil {
 		return nil, nil, fmt.Errorf(`store: unable to fetch feed counts: %w`, err)
 	}

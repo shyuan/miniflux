@@ -15,9 +15,10 @@ import (
 )
 
 func (h *handler) getEnclosureByID(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	enclosureID := request.RouteInt64Param(r, "enclosureID")
 
-	enclosure, err := h.store.GetEnclosure(enclosureID)
+	enclosure, err := h.store.GetEnclosure(ctx, enclosureID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -40,6 +41,7 @@ func (h *handler) getEnclosureByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) updateEnclosureByID(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	enclosureID := request.RouteInt64Param(r, "enclosureID")
 
 	var enclosureUpdateRequest model.EnclosureUpdateRequest
@@ -53,7 +55,7 @@ func (h *handler) updateEnclosureByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	enclosure, err := h.store.GetEnclosure(enclosureID)
+	enclosure, err := h.store.GetEnclosure(ctx, enclosureID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -71,7 +73,7 @@ func (h *handler) updateEnclosureByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	enclosure.MediaProgression = enclosureUpdateRequest.MediaProgression
-	if err := h.store.UpdateEnclosure(enclosure); err != nil {
+	if err := h.store.UpdateEnclosure(ctx, enclosure); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}

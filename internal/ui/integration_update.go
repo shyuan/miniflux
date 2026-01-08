@@ -18,11 +18,12 @@ import (
 )
 
 func (h *handler) updateIntegration(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	printer := locale.NewPrinter(request.UserLanguage(r))
 	sess := session.New(h.store, request.SessionID(r))
 	userID := request.UserID(r)
 
-	integration, err := h.store.Integration(userID)
+	integration, err := h.store.Integration(ctx, userID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -31,8 +32,8 @@ func (h *handler) updateIntegration(w http.ResponseWriter, r *http.Request) {
 	integrationForm := form.NewIntegrationForm(r)
 	integrationForm.Merge(integration)
 
-	if integration.FeverUsername != "" && h.store.HasDuplicateFeverUsername(userID, integration.FeverUsername) {
-		sess.NewFlashErrorMessage(printer.Print("error.duplicate_fever_username"))
+	if integration.FeverUsername != "" && h.store.HasDuplicateFeverUsername(ctx, userID, integration.FeverUsername) {
+		sess.NewFlashErrorMessage(ctx, printer.Print("error.duplicate_fever_username"))
 		html.Redirect(w, r, route.Path(h.router, "integrations"))
 		return
 	}
@@ -45,8 +46,8 @@ func (h *handler) updateIntegration(w http.ResponseWriter, r *http.Request) {
 		integration.FeverToken = ""
 	}
 
-	if integration.GoogleReaderUsername != "" && h.store.HasDuplicateGoogleReaderUsername(userID, integration.GoogleReaderUsername) {
-		sess.NewFlashErrorMessage(printer.Print("error.duplicate_googlereader_username"))
+	if integration.GoogleReaderUsername != "" && h.store.HasDuplicateGoogleReaderUsername(ctx, userID, integration.GoogleReaderUsername) {
+		sess.NewFlashErrorMessage(ctx, printer.Print("error.duplicate_googlereader_username"))
 		html.Redirect(w, r, route.Path(h.router, "integrations"))
 		return
 	}
@@ -77,7 +78,7 @@ func (h *handler) updateIntegration(w http.ResponseWriter, r *http.Request) {
 
 	if integrationForm.LinktacoEnabled {
 		if integrationForm.LinktacoAPIToken == "" || integrationForm.LinktacoOrgSlug == "" {
-			sess.NewFlashErrorMessage(printer.Print("error.linktaco_missing_required_fields"))
+			sess.NewFlashErrorMessage(ctx, printer.Print("error.linktaco_missing_required_fields"))
 			html.Redirect(w, r, route.Path(h.router, "integrations"))
 			return
 		}
@@ -86,12 +87,12 @@ func (h *handler) updateIntegration(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	err = h.store.UpdateIntegration(integration)
+	err = h.store.UpdateIntegration(ctx, integration)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
-	sess.NewFlashMessage(printer.Print("alert.prefs_saved"))
+	sess.NewFlashMessage(ctx, printer.Print("alert.prefs_saved"))
 	html.Redirect(w, r, route.Path(h.router, "integrations"))
 }

@@ -12,8 +12,9 @@ import (
 )
 
 func (h *handler) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	keyID := request.RouteInt64Param(r, "keyID")
-	if err := h.store.DeleteAPIKey(request.UserID(r), keyID); err != nil {
+	if err := h.store.DeleteAPIKey(ctx, request.UserID(r), keyID); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

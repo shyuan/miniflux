@@ -32,11 +32,12 @@ func (h *handler) oauth2Redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
 	auth := oauth2.GenerateAuthorization(authProvider.GetConfig())
 
 	sess := session.New(h.store, request.SessionID(r))
-	sess.SetOAuth2State(auth.State())
-	sess.SetOAuth2CodeVerifier(auth.CodeVerifier())
+	sess.SetOAuth2State(ctx, auth.State())
+	sess.SetOAuth2CodeVerifier(ctx, auth.CodeVerifier())
 
 	html.Redirect(w, r, auth.RedirectURL())
 }

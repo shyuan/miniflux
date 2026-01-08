@@ -11,7 +11,8 @@ import (
 )
 
 func (h *handler) markAllAsRead(w http.ResponseWriter, r *http.Request) {
-	if err := h.store.MarkGloballyVisibleFeedsAsRead(request.UserID(r)); err != nil {
+	ctx := r.Context()
+	if err := h.store.MarkGloballyVisibleFeedsAsRead(ctx, request.UserID(r)); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}

@@ -4,17 +4,19 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
+	"context"
 	"crypto/rand"
-	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"miniflux.app/v2/internal/model"
 )
 
 // CreateAppSessionWithUserPrefs creates a new application session with the given user preferences.
-func (s *Storage) CreateAppSessionWithUserPrefs(userID int64) (*model.Session, error) {
-	user, err := s.UserByID(userID)
+func (s *Storage) CreateAppSessionWithUserPrefs(ctx context.Context, userID int64) (*model.Session, error) {
+	user, err := s.UserByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -28,11 +30,11 @@ func (s *Storage) CreateAppSessionWithUserPrefs(userID int64) (*model.Session, e
 		},
 	}
 
-	return s.createAppSession(&session)
+	return s.createAppSession(ctx, &session)
 }
 
 // CreateAppSession creates a new application session.
-func (s *Storage) CreateAppSession() (*model.Session, error) {
+func (s *Storage) CreateAppSession(ctx context.Context) (*model.Session, error) {
 	session := model.Session{
 		ID: rand.Text(),
 		Data: &model.SessionData{
@@ -40,12 +42,12 @@ func (s *Storage) CreateAppSession() (*model.Session, error) {
 		},
 	}
 
-	return s.createAppSession(&session)
+	return s.createAppSession(ctx, &session)
 }
 
-func (s *Storage) createAppSession(session *model.Session) (*model.Session, error) {
+func (s *Storage) createAppSession(ctx context.Context, session *model.Session) (*model.Session, error) {
 	query := `INSERT INTO sessions (id, data) VALUES ($1, $2)`
-	_, err := s.db.Exec(query, session.ID, session.Data)
+	_, err := s.db.Exec(ctx, query, session.ID, session.Data)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to create app session: %v`, err)
 	}
@@ -54,7 +56,7 @@ func (s *Storage) createAppSession(session *model.Session) (*model.Session, erro
 }
 
 // SetAppSessionTextField sets a text field in the session data.
-func (s *Storage) SetAppSessionTextField(sessionID, field string, value any) error {
+func (s *Storage) SetAppSessionTextField(ctx context.Context, sessionID, field string, value any) error {
 	query := `
 		UPDATE
 			sessions
@@ -63,7 +65,7 @@ func (s *Storage) SetAppSessionTextField(sessionID, field string, value any) err
 		WHERE
 			id=$3
 	`
-	_, err := s.db.Exec(query, value, field, sessionID)
+	_, err := s.db.Exec(ctx, query, value, field, sessionID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update session text field %q: %v`, field, err)
 	}
@@ -72,7 +74,7 @@ func (s *Storage) SetAppSessionTextField(sessionID, field string, value any) err
 }
 
 // SetAppSessionJSONField sets a JSON field in the session data.
-func (s *Storage) SetAppSessionJSONField(sessionID, field string, value any) error {
+func (s *Storage) SetAppSessionJSONField(ctx context.Context, sessionID, field string, value any) error {
 	query := `
 		UPDATE
 			sessions
@@ -81,7 +83,7 @@ func (s *Storage) SetAppSessionJSONField(sessionID, field string, value any) err
 		WHERE
 			id=$3
 	`
-	_, err := s.db.Exec(query, value, field, sessionID)
+	_, err := s.db.Exec(ctx, query, value, field, sessionID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update session JSON field %q: %v`, field, err)
 	}
@@ -90,17 +92,17 @@ func (s *Storage) SetAppSessionJSONField(sessionID, field string, value any) err
 }
 
 // AppSession returns the given session.
-func (s *Storage) AppSession(id string) (*model.Session, error) {
+func (s *Storage) AppSession(ctx context.Context, id string) (*model.Session, error) {
 	var session model.Session
 
 	query := "SELECT id, data FROM sessions WHERE id=$1"
-	err := s.db.QueryRow(query, id).Scan(
+	err := s.db.QueryRow(ctx, query, id).Scan(
 		&session.ID,
 		&session.Data,
 	)
 
 	switch {
-	case err == sql.ErrNoRows:
+	case err == pgx.ErrNoRows:
 		return nil, fmt.Errorf(`store: session not found: %s`, id)
 	case err != nil:
 		return nil, fmt.Errorf(`store: unable to fetch session: %v`, err)
@@ -110,13 +112,13 @@ func (s *Storage) AppSession(id string) (*model.Session, error) {
 }
 
 // FlushAllSessions removes all sessions from the database.
-func (s *Storage) FlushAllSessions() (err error) {
-	_, err = s.db.Exec(`DELETE FROM user_sessions`)
+func (s *Storage) FlushAllSessions(ctx context.Context) (err error) {
+	_, err = s.db.Exec(ctx, `DELETE FROM user_sessions`)
 	if err != nil {
 		return err
 	}
 
-	_, err = s.db.Exec(`DELETE FROM sessions`)
+	_, err = s.db.Exec(ctx, `DELETE FROM sessions`)
 	if err != nil {
 		return err
 	}
@@ -125,7 +127,7 @@ func (s *Storage) FlushAllSessions() (err error) {
 }
 
 // CleanOldSessions removes sessions older than specified interval (24h minimum).
-func (s *Storage) CleanOldSessions(interval time.Duration) int64 {
+func (s *Storage) CleanOldSessions(ctx context.Context, interval time.Duration) int64 {
 	query := `
 		DELETE FROM
 			sessions
@@ -135,11 +137,10 @@ func (s *Storage) CleanOldSessions(interval time.Duration) int64 {
 
 	days := max(int(interval/(24*time.Hour)), 1)
 
-	result, err := s.db.Exec(query, fmt.Sprintf("%d days", days))
+	result, err := s.db.Exec(ctx, query, fmt.Sprintf("%d days", days))
 	if err != nil {
 		return 0
 	}
 
-	n, _ := result.RowsAffected()
-	return n
+	return result.RowsAffected()
 }

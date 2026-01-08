@@ -35,7 +35,8 @@ func (m *middleware) serve(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := m.store.UserByFeverToken(apiKey)
+		ctx := r.Context()
+		user, err := m.store.UserByFeverToken(ctx, apiKey)
 		if err != nil {
 			slog.Error("[Fever] Unable to fetch user by API key",
 				slog.Bool("authentication_failed", true),
@@ -65,9 +66,7 @@ func (m *middleware) serve(next http.Handler) http.Handler {
 			slog.String("username", user.Username),
 		)
 
-		m.store.SetLastLogin(user.ID)
-
-		ctx := r.Context()
+		m.store.SetLastLogin(ctx, user.ID)
 		ctx = context.WithValue(ctx, request.UserIDContextKey, user.ID)
 		ctx = context.WithValue(ctx, request.UserTimezoneContextKey, user.Timezone)
 		ctx = context.WithValue(ctx, request.IsAdminUserContextKey, user.IsAdmin)

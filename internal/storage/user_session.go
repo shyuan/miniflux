@@ -4,17 +4,19 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
+	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"miniflux.app/v2/internal/model"
 )
 
 // UserSessions returns the list of sessions for the given user.
-func (s *Storage) UserSessions(userID int64) ([]model.UserSession, error) {
+func (s *Storage) UserSessions(ctx context.Context, userID int64) ([]model.UserSession, error) {
 	query := `
 		SELECT
 			id,
@@ -28,7 +30,7 @@ func (s *Storage) UserSessions(userID int64) ([]model.UserSession, error) {
 		WHERE
 			user_id=$1 ORDER BY id DESC
 	`
-	rows, err := s.db.Query(query, userID)
+	rows, err := s.db.Query(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to fetch user sessions: %v`, err)
 	}
@@ -56,21 +58,22 @@ func (s *Storage) UserSessions(userID int64) ([]model.UserSession, error) {
 }
 
 // CreateUserSessionFromUsername creates a new user session.
-func (s *Storage) CreateUserSessionFromUsername(username, userAgent, ip string) (sessionID string, userID int64, err error) {
+func (s *Storage) CreateUserSessionFromUsername(ctx context.Context, username, userAgent, ip string) (sessionID string, userID int64, err error) {
 	token := rand.Text()
 
-	tx, err := s.db.Begin()
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return "", 0, fmt.Errorf(`store: unable to start transaction: %v`, err)
 	}
+	defer tx.Rollback(ctx)
 
-	err = tx.QueryRow(`SELECT id FROM users WHERE username = LOWER($1)`, username).Scan(&userID)
+	err = tx.QueryRow(ctx, `SELECT id FROM users WHERE username = LOWER($1)`, username).Scan(&userID)
 	if err != nil {
-		tx.Rollback()
 		return "", 0, fmt.Errorf(`store: unable to fetch user ID: %v`, err)
 	}
 
 	_, err = tx.Exec(
+		ctx,
 		`INSERT INTO user_sessions (token, user_id, user_agent, ip) VALUES ($1, $2, $3, $4)`,
 		token,
 		userID,
@@ -78,11 +81,10 @@ func (s *Storage) CreateUserSessionFromUsername(username, userAgent, ip string) 
 		ip,
 	)
 	if err != nil {
-		tx.Rollback()
 		return "", 0, fmt.Errorf(`store: unable to create user session: %v`, err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return "", 0, fmt.Errorf(`store: unable to commit transaction: %v`, err)
 	}
 
@@ -90,7 +92,7 @@ func (s *Storage) CreateUserSessionFromUsername(username, userAgent, ip string) 
 }
 
 // UserSessionByToken finds a session by the token.
-func (s *Storage) UserSessionByToken(token string) (*model.UserSession, error) {
+func (s *Storage) UserSessionByToken(ctx context.Context, token string) (*model.UserSession, error) {
 	var session model.UserSession
 
 	query := `
@@ -100,13 +102,13 @@ func (s *Storage) UserSessionByToken(token string) (*model.UserSession, error) {
 			token,
 			created_at,
 			user_agent,
-			ip 
+			ip
 		FROM
 			user_sessions
 		WHERE
 			token = $1
 	`
-	err := s.db.QueryRow(query, token).Scan(
+	err := s.db.QueryRow(ctx, query, token).Scan(
 		&session.ID,
 		&session.UserID,
 		&session.Token,
@@ -116,7 +118,7 @@ func (s *Storage) UserSessionByToken(token string) (*model.UserSession, error) {
 	)
 
 	switch {
-	case err == sql.ErrNoRows:
+	case err == pgx.ErrNoRows:
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf(`store: unable to fetch user session: %v`, err)
@@ -126,19 +128,14 @@ func (s *Storage) UserSessionByToken(token string) (*model.UserSession, error) {
 }
 
 // RemoveUserSessionByToken remove a session by using the token.
-func (s *Storage) RemoveUserSessionByToken(userID int64, token string) error {
+func (s *Storage) RemoveUserSessionByToken(ctx context.Context, userID int64, token string) error {
 	query := `DELETE FROM user_sessions WHERE user_id=$1 AND token=$2`
-	result, err := s.db.Exec(query, userID, token)
+	result, err := s.db.Exec(ctx, query, userID, token)
 	if err != nil {
 		return fmt.Errorf(`store: unable to remove this user session: %v`, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf(`store: unable to remove this user session: %v`, err)
-	}
-
-	if count != 1 {
+	if result.RowsAffected() != 1 {
 		return errors.New(`store: nothing has been removed`)
 	}
 
@@ -146,19 +143,14 @@ func (s *Storage) RemoveUserSessionByToken(userID int64, token string) error {
 }
 
 // RemoveUserSessionByID remove a session by using the ID.
-func (s *Storage) RemoveUserSessionByID(userID, sessionID int64) error {
+func (s *Storage) RemoveUserSessionByID(ctx context.Context, userID, sessionID int64) error {
 	query := `DELETE FROM user_sessions WHERE user_id=$1 AND id=$2`
-	result, err := s.db.Exec(query, userID, sessionID)
+	result, err := s.db.Exec(ctx, query, userID, sessionID)
 	if err != nil {
 		return fmt.Errorf(`store: unable to remove this user session: %v`, err)
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf(`store: unable to remove this user session: %v`, err)
-	}
-
-	if count != 1 {
+	if result.RowsAffected() != 1 {
 		return errors.New(`store: nothing has been removed`)
 	}
 
@@ -166,7 +158,7 @@ func (s *Storage) RemoveUserSessionByID(userID, sessionID int64) error {
 }
 
 // CleanOldUserSessions removes user sessions older than specified interval (24h minimum).
-func (s *Storage) CleanOldUserSessions(interval time.Duration) int64 {
+func (s *Storage) CleanOldUserSessions(ctx context.Context, interval time.Duration) int64 {
 	query := `
 		DELETE FROM
 			user_sessions
@@ -176,11 +168,10 @@ func (s *Storage) CleanOldUserSessions(interval time.Duration) int64 {
 
 	days := max(int(interval/(24*time.Hour)), 1)
 
-	result, err := s.db.Exec(query, fmt.Sprintf("%d days", days))
+	result, err := s.db.Exec(ctx, query, fmt.Sprintf("%d days", days))
 	if err != nil {
 		return 0
 	}
 
-	n, _ := result.RowsAffected()
-	return n
+	return result.RowsAffected()
 }

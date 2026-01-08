@@ -17,8 +17,9 @@ import (
 )
 
 func (h *handler) createSharedEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
-	shareCode, err := h.store.EntryShareCode(request.UserID(r), entryID)
+	shareCode, err := h.store.EntryShareCode(ctx, request.UserID(r), entryID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -28,8 +29,9 @@ func (h *handler) createSharedEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) unshareEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
-	if err := h.store.UnshareEntry(request.UserID(r), entryID); err != nil {
+	if err := h.store.UnshareEntry(ctx, request.UserID(r), entryID); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
@@ -38,6 +40,7 @@ func (h *handler) unshareEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) sharedEntry(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	shareCode := request.RouteStringParam(r, "shareCode")
 	if shareCode == "" {
 		html.NotFound(w, r)
@@ -49,7 +52,7 @@ func (h *handler) sharedEntry(w http.ResponseWriter, r *http.Request) {
 		builder := storage.NewAnonymousQueryBuilder(h.store)
 		builder.WithShareCode(shareCode)
 
-		entry, err := builder.GetEntry()
+		entry, err := builder.GetEntry(ctx)
 		if err != nil || entry == nil {
 			html.NotFound(w, r)
 			return
