@@ -23,6 +23,7 @@ func newMiddleware(s *storage.Storage) *middleware {
 
 func (m *middleware) serve(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		clientIP := request.ClientIP(r)
 		apiKey := r.FormValue("api_key")
 		if apiKey == "" {
@@ -35,7 +36,7 @@ func (m *middleware) serve(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := m.store.UserByFeverToken(apiKey)
+		user, err := m.store.UserByFeverToken(ctx, apiKey)
 		if err != nil {
 			slog.Error("[Fever] Unable to fetch user by API key",
 				slog.Bool("authentication_failed", true),
@@ -65,9 +66,8 @@ func (m *middleware) serve(next http.Handler) http.Handler {
 			slog.String("username", user.Username),
 		)
 
-		m.store.SetLastLogin(user.ID)
+		m.store.SetLastLogin(ctx, user.ID)
 
-		ctx := r.Context()
 		ctx = context.WithValue(ctx, request.UserIDContextKey, user.ID)
 		ctx = context.WithValue(ctx, request.UserTimezoneContextKey, user.Timezone)
 		ctx = context.WithValue(ctx, request.IsAdminUserContextKey, user.IsAdmin)

@@ -15,7 +15,8 @@ import (
 )
 
 func (h *handler) currentUser(w http.ResponseWriter, r *http.Request) {
-	user, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	user, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -25,6 +26,7 @@ func (h *handler) currentUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) createUser(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !request.IsAdminUser(r) {
 		json.Forbidden(w, r)
 		return
@@ -36,12 +38,12 @@ func (h *handler) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if validationErr := validator.ValidateUserCreationWithPassword(h.store, &userCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateUserCreationWithPassword(ctx, h.store, &userCreationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
-	user, err := h.store.CreateUser(&userCreationRequest)
+	user, err := h.store.CreateUser(ctx, &userCreationRequest)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -51,6 +53,7 @@ func (h *handler) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.RouteInt64Param(r, "userID")
 
 	var userModificationRequest model.UserModificationRequest
@@ -59,7 +62,7 @@ func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	originalUser, err := h.store.UserByID(userID)
+	originalUser, err := h.store.UserByID(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -82,13 +85,13 @@ func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if validationErr := validator.ValidateUserModification(h.store, originalUser.ID, &userModificationRequest); validationErr != nil {
+	if validationErr := validator.ValidateUserModification(ctx, h.store, originalUser.ID, &userModificationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
 	userModificationRequest.Patch(originalUser)
-	if err = h.store.UpdateUser(originalUser); err != nil {
+	if err = h.store.UpdateUser(ctx, originalUser); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -97,18 +100,19 @@ func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) markUserAsRead(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.RouteInt64Param(r, "userID")
 	if userID != request.UserID(r) {
 		json.Forbidden(w, r)
 		return
 	}
 
-	if _, err := h.store.UserByID(userID); err != nil {
+	if _, err := h.store.UserByID(ctx, userID); err != nil {
 		json.NotFound(w, r)
 		return
 	}
 
-	if err := h.store.MarkAllAsRead(userID); err != nil {
+	if err := h.store.MarkAllAsRead(ctx, userID); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -117,14 +121,15 @@ func (h *handler) markUserAsRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getIntegrationsStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 
-	if _, err := h.store.UserByID(userID); err != nil {
+	if _, err := h.store.UserByID(ctx, userID); err != nil {
 		json.NotFound(w, r)
 		return
 	}
 
-	hasIntegrations := h.store.HasSaveEntry(userID)
+	hasIntegrations := h.store.HasSaveEntry(ctx, userID)
 
 	response := struct {
 		HasIntegrations bool `json:"has_integrations"`
@@ -136,12 +141,13 @@ func (h *handler) getIntegrationsStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *handler) users(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !request.IsAdminUser(r) {
 		json.Forbidden(w, r)
 		return
 	}
 
-	users, err := h.store.Users()
+	users, err := h.store.Users(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -152,13 +158,14 @@ func (h *handler) users(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) userByID(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !request.IsAdminUser(r) {
 		json.Forbidden(w, r)
 		return
 	}
 
 	userID := request.RouteInt64Param(r, "userID")
-	user, err := h.store.UserByID(userID)
+	user, err := h.store.UserByID(ctx, userID)
 	if err != nil {
 		json.BadRequest(w, r, errors.New("unable to fetch this user from the database"))
 		return
@@ -174,13 +181,14 @@ func (h *handler) userByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) userByUsername(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !request.IsAdminUser(r) {
 		json.Forbidden(w, r)
 		return
 	}
 
 	username := request.RouteStringParam(r, "username")
-	user, err := h.store.UserByUsername(username)
+	user, err := h.store.UserByUsername(ctx, username)
 	if err != nil {
 		json.BadRequest(w, r, errors.New("unable to fetch this user from the database"))
 		return
@@ -195,13 +203,14 @@ func (h *handler) userByUsername(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) removeUser(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	if !request.IsAdminUser(r) {
 		json.Forbidden(w, r)
 		return
 	}
 
 	userID := request.RouteInt64Param(r, "userID")
-	user, err := h.store.UserByID(userID)
+	user, err := h.store.UserByID(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

@@ -79,18 +79,19 @@ The “Sparks” super group is not included in this response and is composed of
 is_spark equal to 1.
 */
 func (h *handler) handleGroups(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Fetching groups",
 		slog.Int64("user_id", userID),
 	)
 
-	categories, err := h.store.Categories(userID)
+	categories, err := h.store.Categories(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	feeds, err := h.store.Feeds(userID)
+	feeds, err := h.store.Feeds(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -131,12 +132,13 @@ should be limited to feeds with an is_spark equal to 0.
 For the “Sparks” super group the items should be limited to feeds with an is_spark equal to 1.
 */
 func (h *handler) handleFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Fetching feeds",
 		slog.Int64("user_id", userID),
 	)
 
-	feeds, err := h.store.Feeds(userID)
+	feeds, err := h.store.Feeds(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -186,12 +188,13 @@ A PHP/HTML example:
 	echo '<img src="data:'.$favicon['data'].'">';
 */
 func (h *handler) handleFavicons(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Fetching favicons",
 		slog.Int64("user_id", userID),
 	)
 
-	icons, err := h.store.Icons(userID)
+	icons, err := h.store.Icons(ctx, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -240,6 +243,7 @@ Three optional arguments control determine the items included in the response.
 	(added in API version 2)
 */
 func (h *handler) handleItems(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var result itemsResponse
 
 	userID := request.UserID(r)
@@ -293,7 +297,7 @@ func (h *handler) handleItems(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	entries, err := builder.GetEntries()
+	entries, err := builder.GetEntries(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -301,7 +305,7 @@ func (h *handler) handleItems(w http.ResponseWriter, r *http.Request) {
 
 	builder = h.store.NewEntryQueryBuilder(userID)
 	builder.WithoutStatus(model.EntryStatusRemoved)
-	result.Total, err = builder.CountEntries()
+	result.Total, err = builder.CountEntries(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -345,6 +349,7 @@ A request with the unread_item_ids argument will return one additional member:
 	unread_item_ids (string/comma-separated list of positive integers)
 */
 func (h *handler) handleUnreadItems(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Fetching unread items",
 		slog.Int64("user_id", userID),
@@ -352,7 +357,7 @@ func (h *handler) handleUnreadItems(w http.ResponseWriter, r *http.Request) {
 
 	builder := h.store.NewEntryQueryBuilder(userID)
 	builder.WithStatus(model.EntryStatusUnread)
-	rawEntryIDs, err := builder.GetEntryIDs()
+	rawEntryIDs, err := builder.GetEntryIDs(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -378,6 +383,7 @@ with the remote Fever installation.
 	saved_item_ids (string/comma-separated list of positive integers)
 */
 func (h *handler) handleSavedItems(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Fetching saved items",
 		slog.Int64("user_id", userID),
@@ -386,7 +392,7 @@ func (h *handler) handleSavedItems(w http.ResponseWriter, r *http.Request) {
 	builder := h.store.NewEntryQueryBuilder(userID)
 	builder.WithStarred(true)
 
-	entryIDs, err := builder.GetEntryIDs()
+	entryIDs, err := builder.GetEntryIDs(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -408,6 +414,7 @@ as=? where ? is replaced with read, saved or unsaved
 id=? where ? is replaced with the id of the item to modify
 */
 func (h *handler) handleWriteItems(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	slog.Debug("[Fever] Receiving mark=item call",
 		slog.Int64("user_id", userID),
@@ -422,7 +429,7 @@ func (h *handler) handleWriteItems(w http.ResponseWriter, r *http.Request) {
 	builder.WithEntryID(entryID)
 	builder.WithoutStatus(model.EntryStatusRemoved)
 
-	entry, err := builder.GetEntry()
+	entry, err := builder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -443,24 +450,24 @@ func (h *handler) handleWriteItems(w http.ResponseWriter, r *http.Request) {
 			slog.Int64("user_id", userID),
 			slog.Int64("entry_id", entryID),
 		)
-		h.store.SetEntriesStatus(userID, []int64{entryID}, model.EntryStatusRead)
+		h.store.SetEntriesStatus(ctx, userID, []int64{entryID}, model.EntryStatusRead)
 	case "unread":
 		slog.Debug("[Fever] Mark entry as unread",
 			slog.Int64("user_id", userID),
 			slog.Int64("entry_id", entryID),
 		)
-		h.store.SetEntriesStatus(userID, []int64{entryID}, model.EntryStatusUnread)
+		h.store.SetEntriesStatus(ctx, userID, []int64{entryID}, model.EntryStatusUnread)
 	case "saved":
 		slog.Debug("[Fever] Mark entry as saved",
 			slog.Int64("user_id", userID),
 			slog.Int64("entry_id", entryID),
 		)
-		if err := h.store.ToggleStarred(userID, entryID); err != nil {
+		if err := h.store.ToggleStarred(ctx, userID, entryID); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
 
-		settings, err := h.store.Integration(userID)
+		settings, err := h.store.Integration(ctx, userID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -474,7 +481,7 @@ func (h *handler) handleWriteItems(w http.ResponseWriter, r *http.Request) {
 			slog.Int64("user_id", userID),
 			slog.Int64("entry_id", entryID),
 		)
-		if err := h.store.ToggleStarred(userID, entryID); err != nil {
+		if err := h.store.ToggleStarred(ctx, userID, entryID); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
@@ -490,6 +497,7 @@ id=? where ? is replaced with the id of the feed or group to modify
 before=? where ? is replaced with the Unix timestamp of the the local client’s most recent items API request
 */
 func (h *handler) handleWriteFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	feedID := request.FormInt64Value(r, "id")
 	before := time.Unix(request.FormInt64Value(r, "before"), 0)
@@ -505,7 +513,7 @@ func (h *handler) handleWriteFeeds(w http.ResponseWriter, r *http.Request) {
 	}
 
 	go func() {
-		if err := h.store.MarkFeedAsRead(userID, feedID, before); err != nil {
+		if err := h.store.MarkFeedAsRead(ctx, userID, feedID, before); err != nil {
 			slog.Error("[Fever] Unable to mark feed as read",
 				slog.Int64("user_id", userID),
 				slog.Int64("feed_id", feedID),
@@ -525,6 +533,7 @@ id=? where ? is replaced with the id of the feed or group to modify
 before=? where ? is replaced with the Unix timestamp of the the local client’s most recent items API request
 */
 func (h *handler) handleWriteGroups(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	groupID := request.FormInt64Value(r, "id")
 	before := time.Unix(request.FormInt64Value(r, "before"), 0)
@@ -543,9 +552,9 @@ func (h *handler) handleWriteGroups(w http.ResponseWriter, r *http.Request) {
 		var err error
 
 		if groupID == 0 {
-			err = h.store.MarkAllAsRead(userID)
+			err = h.store.MarkAllAsRead(ctx, userID)
 		} else {
-			err = h.store.MarkCategoryAsRead(userID, groupID, before)
+			err = h.store.MarkCategoryAsRead(ctx, userID, groupID, before)
 		}
 
 		if err != nil {

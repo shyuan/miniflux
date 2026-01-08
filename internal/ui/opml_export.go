@@ -13,7 +13,8 @@ import (
 )
 
 func (h *handler) exportFeeds(w http.ResponseWriter, r *http.Request) {
-	opmlExport, err := opml.NewHandler(h.store).Export(request.UserID(r))
+	ctx := r.Context()
+	opmlExport, err := opml.NewHandler(h.store).Export(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return

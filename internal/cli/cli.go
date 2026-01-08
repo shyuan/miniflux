@@ -4,6 +4,7 @@
 package cli // import "miniflux.app/v2/internal/cli"
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -174,7 +175,8 @@ func Parse() {
 		printErrorAndExit(fmt.Errorf("unable to generate javascript bundle: %v", err))
 	}
 
-	db, err := database.NewConnectionPool(
+	// Create database/sql connection for migrations (uses pgx/stdlib for compatibility).
+	sqlDB, err := database.NewConnectionPool(
 		config.Opts.DatabaseURL(),
 		config.Opts.DatabaseMinConns(),
 		config.Opts.DatabaseMaxConns(),
@@ -183,30 +185,44 @@ func Parse() {
 	if err != nil {
 		printErrorAndExit(fmt.Errorf("unable to connect to database: %v", err))
 	}
-	defer db.Close()
-
-	store := storage.NewStorage(db)
-
-	if err := store.Ping(); err != nil {
-		printErrorAndExit(err)
-	}
+	defer sqlDB.Close()
 
 	if flagMigrate {
-		if err := database.Migrate(db); err != nil {
+		if err := database.Migrate(sqlDB); err != nil {
 			printErrorAndExit(err)
 		}
 		return
 	}
 
+	// Create pgxpool connection for runtime storage operations.
+	ctx := context.Background()
+	pool, err := database.NewPgxConnectionPool(
+		ctx,
+		config.Opts.DatabaseURL(),
+		config.Opts.DatabaseMinConns(),
+		config.Opts.DatabaseMaxConns(),
+		config.Opts.DatabaseConnectionLifetime(),
+	)
+	if err != nil {
+		printErrorAndExit(fmt.Errorf("unable to create connection pool: %v", err))
+	}
+	defer pool.Close()
+
+	store := storage.NewStorage(pool)
+
+	if err := store.Ping(ctx); err != nil {
+		printErrorAndExit(err)
+	}
+
 	if flagResetFeedErrors {
-		if err := store.ResetFeedErrors(); err != nil {
+		if err := store.ResetFeedErrors(ctx); err != nil {
 			printErrorAndExit(err)
 		}
 		return
 	}
 
 	if flagResetFeedNextCheckAt {
-		if err := store.ResetNextCheckAt(); err != nil {
+		if err := store.ResetNextCheckAt(ctx); err != nil {
 			printErrorAndExit(err)
 		}
 		return
@@ -234,12 +250,12 @@ func Parse() {
 
 	// Run migrations and start the daemon.
 	if config.Opts.RunMigrations() {
-		if err := database.Migrate(db); err != nil {
+		if err := database.Migrate(sqlDB); err != nil {
 			printErrorAndExit(err)
 		}
 	}
 
-	if err := database.IsSchemaUpToDate(db); err != nil {
+	if err := database.IsSchemaUpToDate(sqlDB); err != nil {
 		printErrorAndExit(err)
 	}
 

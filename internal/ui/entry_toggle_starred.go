@@ -11,8 +11,9 @@ import (
 )
 
 func (h *handler) toggleStarred(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	entryID := request.RouteInt64Param(r, "entryID")
-	if err := h.store.ToggleStarred(request.UserID(r), entryID); err != nil {
+	if err := h.store.ToggleStarred(ctx, request.UserID(r), entryID); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}

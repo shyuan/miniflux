@@ -4,6 +4,7 @@
 package cli // import "miniflux.app/v2/internal/cli"
 
 import (
+	"context"
 	"log/slog"
 
 	"miniflux.app/v2/internal/config"
@@ -22,24 +23,25 @@ func createAdminUserFromInteractiveTerminal(store *storage.Storage) {
 }
 
 func createAdminUser(store *storage.Storage, username, password string) {
+	ctx := context.Background()
 	userCreationRequest := &model.UserCreationRequest{
 		Username: username,
 		Password: password,
 		IsAdmin:  true,
 	}
 
-	if store.UserExists(userCreationRequest.Username) {
+	if store.UserExists(ctx, userCreationRequest.Username) {
 		slog.Info("Skipping admin user creation because it already exists",
 			slog.String("username", userCreationRequest.Username),
 		)
 		return
 	}
 
-	if validationErr := validator.ValidateUserCreationWithPassword(store, userCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateUserCreationWithPassword(ctx, store, userCreationRequest); validationErr != nil {
 		printErrorAndExit(validationErr.Error())
 	}
 
-	if user, err := store.CreateUser(userCreationRequest); err != nil {
+	if user, err := store.CreateUser(ctx, userCreationRequest); err != nil {
 		printErrorAndExit(err)
 	} else {
 		slog.Info("Created new admin user",

@@ -15,6 +15,7 @@ import (
 )
 
 func (h *handler) oauth2Redirect(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	provider := request.RouteStringParam(r, "provider")
 	if provider == "" {
 		slog.Warn("Invalid or missing OAuth2 provider")
@@ -22,7 +23,7 @@ func (h *handler) oauth2Redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authProvider, err := getOAuth2Manager(r.Context()).FindProvider(provider)
+	authProvider, err := getOAuth2Manager(ctx).FindProvider(provider)
 	if err != nil {
 		slog.Error("Unable to initialize OAuth2 provider",
 			slog.String("provider", provider),
@@ -35,8 +36,8 @@ func (h *handler) oauth2Redirect(w http.ResponseWriter, r *http.Request) {
 	auth := oauth2.GenerateAuthorization(authProvider.GetConfig())
 
 	sess := session.New(h.store, request.SessionID(r))
-	sess.SetOAuth2State(auth.State())
-	sess.SetOAuth2CodeVerifier(auth.CodeVerifier())
+	sess.SetOAuth2State(ctx, auth.State())
+	sess.SetOAuth2CodeVerifier(ctx, auth.CodeVerifier())
 
 	html.Redirect(w, r, auth.RedirectURL())
 }

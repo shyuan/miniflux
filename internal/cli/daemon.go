@@ -61,7 +61,7 @@ func startDaemon(store *storage.Storage) {
 				}
 
 				for {
-					if err := store.Ping(); err != nil {
+					if err := store.Ping(context.Background()); err != nil {
 						slog.Error("Unable to ping database", slog.Any("error", err))
 					} else {
 						systemd.SdNotify(systemd.SdNotifyWatchdog)

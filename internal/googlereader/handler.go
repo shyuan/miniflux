@@ -4,6 +4,7 @@
 package googlereader // import "miniflux.app/v2/internal/googlereader"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -163,7 +164,7 @@ func (h *handler) clientLoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.GoogleReaderUserCheckPassword(username, password); err != nil {
+	if err := h.store.GoogleReaderUserCheckPassword(r.Context(), username, password); err != nil {
 		slog.Warn("[GoogleReader] Invalid username or password",
 			slog.Bool("authentication_failed", true),
 			slog.String("client_ip", clientIP),
@@ -182,13 +183,13 @@ func (h *handler) clientLoginHandler(w http.ResponseWriter, r *http.Request) {
 		slog.String("username", username),
 	)
 
-	integration, err := h.store.GoogleReaderUserGetIntegration(username)
+	integration, err := h.store.GoogleReaderUserGetIntegration(r.Context(), username)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	h.store.SetLastLogin(integration.UserID)
+	h.store.SetLastLogin(r.Context(), integration.UserID)
 
 	token := getAuthToken(integration.GoogleReaderUsername, integration.GoogleReaderPassword)
 	slog.Debug("[GoogleReader] Created token",
@@ -305,7 +306,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	builder.WithEntryIDs(itemIDs)
 	builder.WithoutStatus(model.EntryStatusRemoved)
 
-	entries, err := builder.GetEntries()
+	entries, err := builder.GetEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -337,7 +338,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	entries = entries[:n]
 	if len(readEntryIDs) > 0 {
-		err = h.store.SetEntriesStatus(userID, readEntryIDs, model.EntryStatusRead)
+		err = h.store.SetEntriesStatus(r.Context(), userID, readEntryIDs, model.EntryStatusRead)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -345,7 +346,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(unreadEntryIDs) > 0 {
-		err = h.store.SetEntriesStatus(userID, unreadEntryIDs, model.EntryStatusUnread)
+		err = h.store.SetEntriesStatus(r.Context(), userID, unreadEntryIDs, model.EntryStatusUnread)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -353,7 +354,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(unstarredEntryIDs) > 0 {
-		err = h.store.SetEntriesStarredState(userID, unstarredEntryIDs, false)
+		err = h.store.SetEntriesStarredState(r.Context(), userID, unstarredEntryIDs, false)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -361,7 +362,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(starredEntryIDs) > 0 {
-		err = h.store.SetEntriesStarredState(userID, starredEntryIDs, true)
+		err = h.store.SetEntriesStarredState(r.Context(), userID, starredEntryIDs, true)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -369,7 +370,7 @@ func (h *handler) editTagHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(entries) > 0 {
-		settings, err := h.store.Integration(userID)
+		settings, err := h.store.Integration(r.Context(), userID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -415,7 +416,7 @@ func (h *handler) quickAddHandler(w http.ResponseWriter, r *http.Request) {
 
 	var rssBridgeURL string
 	var rssBridgeToken string
-	if intg, err := h.store.Integration(userID); err == nil && intg != nil && intg.RSSBridgeEnabled {
+	if intg, err := h.store.Integration(r.Context(), userID); err == nil && intg != nil && intg.RSSBridgeEnabled {
 		rssBridgeURL = intg.RSSBridgeURL
 		rssBridgeToken = intg.RSSBridgeToken
 	}
@@ -435,7 +436,7 @@ func (h *handler) quickAddHandler(w http.ResponseWriter, r *http.Request) {
 
 	toSubscribe := Stream{FeedStream, subscriptions[0].URL}
 	category := Stream{NoStream, ""}
-	newFeed, err := subscribe(toSubscribe, category, "", h.store, userID)
+	newFeed, err := subscribe(r.Context(), toSubscribe, category, "", h.store, userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -457,29 +458,29 @@ func (h *handler) quickAddHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func getFeed(stream Stream, store *storage.Storage, userID int64) (*model.Feed, error) {
+func getFeed(ctx context.Context, stream Stream, store *storage.Storage, userID int64) (*model.Feed, error) {
 	feedID, err := strconv.ParseInt(stream.ID, 10, 64)
 	if err != nil {
 		return nil, err
 	}
-	return store.FeedByID(userID, feedID)
+	return store.FeedByID(ctx, userID, feedID)
 }
 
-func getOrCreateCategory(streamCategory Stream, store *storage.Storage, userID int64) (*model.Category, error) {
+func getOrCreateCategory(ctx context.Context, streamCategory Stream, store *storage.Storage, userID int64) (*model.Category, error) {
 	switch {
 	case streamCategory.ID == "":
-		return store.FirstCategory(userID)
-	case store.CategoryTitleExists(userID, streamCategory.ID):
-		return store.CategoryByTitle(userID, streamCategory.ID)
+		return store.FirstCategory(ctx, userID)
+	case store.CategoryTitleExists(ctx, userID, streamCategory.ID):
+		return store.CategoryByTitle(ctx, userID, streamCategory.ID)
 	default:
-		return store.CreateCategory(userID, &model.CategoryCreationRequest{
+		return store.CreateCategory(ctx, userID, &model.CategoryCreationRequest{
 			Title: streamCategory.ID,
 		})
 	}
 }
 
-func subscribe(newFeed Stream, category Stream, title string, store *storage.Storage, userID int64) (*model.Feed, error) {
-	destCategory, err := getOrCreateCategory(category, store, userID)
+func subscribe(ctx context.Context, newFeed Stream, category Stream, title string, store *storage.Storage, userID int64) (*model.Feed, error) {
+	destCategory, err := getOrCreateCategory(ctx, category, store, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -488,12 +489,12 @@ func subscribe(newFeed Stream, category Stream, title string, store *storage.Sto
 		FeedURL:    newFeed.ID,
 		CategoryID: destCategory.ID,
 	}
-	verr := validator.ValidateFeedCreation(store, userID, &feedRequest)
+	verr := validator.ValidateFeedCreation(ctx, store, userID, &feedRequest)
 	if verr != nil {
 		return nil, verr.Error()
 	}
 
-	created, localizedError := mff.CreateFeed(store, userID, &feedRequest)
+	created, localizedError := mff.CreateFeed(ctx, store, userID, &feedRequest)
 	if localizedError != nil {
 		return nil, localizedError.Error()
 	}
@@ -503,7 +504,7 @@ func subscribe(newFeed Stream, category Stream, title string, store *storage.Sto
 			Title: &title,
 		}
 		feedModification.Patch(created)
-		if err := store.UpdateFeed(created); err != nil {
+		if err := store.UpdateFeed(ctx, created); err != nil {
 			return nil, err
 		}
 	}
@@ -511,13 +512,13 @@ func subscribe(newFeed Stream, category Stream, title string, store *storage.Sto
 	return created, nil
 }
 
-func unsubscribe(streams []Stream, store *storage.Storage, userID int64) error {
+func unsubscribe(ctx context.Context, streams []Stream, store *storage.Storage, userID int64) error {
 	for _, stream := range streams {
 		feedID, err := strconv.ParseInt(stream.ID, 10, 64)
 		if err != nil {
 			return err
 		}
-		err = store.RemoveFeed(userID, feedID)
+		err = store.RemoveFeed(ctx, userID, feedID)
 		if err != nil {
 			return err
 		}
@@ -525,7 +526,7 @@ func unsubscribe(streams []Stream, store *storage.Storage, userID int64) error {
 	return nil
 }
 
-func rename(feedStream Stream, title string, store *storage.Storage, userID int64) error {
+func rename(ctx context.Context, feedStream Stream, title string, store *storage.Storage, userID int64) error {
 	slog.Debug("[GoogleReader] Renaming feed",
 		slog.Int64("user_id", userID),
 		slog.Any("feed_stream", feedStream),
@@ -536,7 +537,7 @@ func rename(feedStream Stream, title string, store *storage.Storage, userID int6
 		return errEmptyFeedTitle
 	}
 
-	feed, err := getFeed(feedStream, store, userID)
+	feed, err := getFeed(ctx, feedStream, store, userID)
 	if err != nil {
 		return err
 	}
@@ -548,17 +549,17 @@ func rename(feedStream Stream, title string, store *storage.Storage, userID int6
 		Title: &title,
 	}
 	feedModification.Patch(feed)
-	return store.UpdateFeed(feed)
+	return store.UpdateFeed(ctx, feed)
 }
 
-func move(feedStream Stream, labelStream Stream, store *storage.Storage, userID int64) error {
+func move(ctx context.Context, feedStream Stream, labelStream Stream, store *storage.Storage, userID int64) error {
 	slog.Debug("[GoogleReader] Moving feed",
 		slog.Int64("user_id", userID),
 		slog.Any("feed_stream", feedStream),
 		slog.Any("label_stream", labelStream),
 	)
 
-	feed, err := getFeed(feedStream, store, userID)
+	feed, err := getFeed(ctx, feedStream, store, userID)
 	if err != nil {
 		return err
 	}
@@ -566,7 +567,7 @@ func move(feedStream Stream, labelStream Stream, store *storage.Storage, userID 
 		return errFeedNotFound
 	}
 
-	category, err := getOrCreateCategory(labelStream, store, userID)
+	category, err := getOrCreateCategory(ctx, labelStream, store, userID)
 	if err != nil {
 		return err
 	}
@@ -578,7 +579,7 @@ func move(feedStream Stream, labelStream Stream, store *storage.Storage, userID 
 		CategoryID: &category.ID,
 	}
 	feedModification.Patch(feed)
-	return store.UpdateFeed(feed)
+	return store.UpdateFeed(ctx, feed)
 }
 
 func (h *handler) feedIconURL(f *model.Feed) string {
@@ -622,20 +623,20 @@ func (h *handler) editSubscriptionHandler(w http.ResponseWriter, r *http.Request
 
 	switch action {
 	case "subscribe":
-		_, err := subscribe(streamIds[0], newLabel, title, h.store, userID)
+		_, err := subscribe(r.Context(), streamIds[0], newLabel, title, h.store, userID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
 	case "unsubscribe":
-		err := unsubscribe(streamIds, h.store, userID)
+		err := unsubscribe(r.Context(), streamIds, h.store, userID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
 	case "edit":
 		if title != "" {
-			if err := rename(streamIds[0], title, h.store, userID); err != nil {
+			if err := rename(r.Context(), streamIds[0], title, h.store, userID); err != nil {
 				if errors.Is(err, errFeedNotFound) || errors.Is(err, errEmptyFeedTitle) {
 					json.BadRequest(w, r, err)
 				} else {
@@ -651,7 +652,7 @@ func (h *handler) editSubscriptionHandler(w http.ResponseWriter, r *http.Request
 				return
 			}
 
-			if err := move(streamIds[0], newLabel, h.store, userID); err != nil {
+			if err := move(r.Context(), streamIds[0], newLabel, h.store, userID); err != nil {
 				if errors.Is(err, errFeedNotFound) || errors.Is(err, errCategoryNotFound) {
 					json.BadRequest(w, r, err)
 				} else {
@@ -721,7 +722,7 @@ func (h *handler) streamItemContentsHandler(w http.ResponseWriter, r *http.Reque
 	builder.WithEntryIDs(itemIDs)
 	builder.WithSorting(model.DefaultSortingOrder, requestModifiers.SortDirection)
 
-	entries, err := builder.GetEntries()
+	entries, err := builder.GetEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -832,7 +833,7 @@ func (h *handler) disableTagHandler(w http.ResponseWriter, r *http.Request) {
 		titles[i] = stream.ID
 	}
 
-	err = h.store.RemoveAndReplaceCategoriesByName(userID, titles)
+	err = h.store.RemoveAndReplaceCategoriesByName(r.Context(), userID, titles)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -879,7 +880,7 @@ func (h *handler) renameTagHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	category, err := h.store.CategoryByTitle(userID, source.ID)
+	category, err := h.store.CategoryByTitle(r.Context(), userID, source.ID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -893,14 +894,14 @@ func (h *handler) renameTagHandler(w http.ResponseWriter, r *http.Request) {
 		Title: model.SetOptionalField(destination.ID),
 	}
 
-	if validationError := validator.ValidateCategoryModification(h.store, userID, category.ID, &categoryModificationRequest); validationError != nil {
+	if validationError := validator.ValidateCategoryModification(r.Context(), h.store, userID, category.ID, &categoryModificationRequest); validationError != nil {
 		json.BadRequest(w, r, validationError.Error())
 		return
 	}
 
 	categoryModificationRequest.Patch(category)
 
-	if err := h.store.UpdateCategory(category); err != nil {
+	if err := h.store.UpdateCategory(r.Context(), category); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -924,7 +925,7 @@ func (h *handler) tagListHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var result tagsResponse
-	categories, err := h.store.Categories(userID)
+	categories, err := h.store.Categories(r.Context(), userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -959,7 +960,7 @@ func (h *handler) subscriptionListHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	var result subscriptionsResponse
-	feeds, err := h.store.Feeds(userID)
+	feeds, err := h.store.Feeds(r.Context(), userID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1000,7 +1001,7 @@ func (h *handler) userInfoHandler(w http.ResponseWriter, r *http.Request) {
 		slog.String("user_agent", r.UserAgent()),
 	)
 
-	user, err := h.store.UserByID(request.UserID(r))
+	user, err := h.store.UserByID(r.Context(), request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1102,7 +1103,7 @@ func (h *handler) handleReadingListStreamHandler(w http.ResponseWriter, r *http.
 		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
-	rawEntryIDs, err := builder.GetEntryIDs()
+	rawEntryIDs, err := builder.GetEntryIDs(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1113,7 +1114,7 @@ func (h *handler) handleReadingListStreamHandler(w http.ResponseWriter, r *http.
 		itemRefs = append(itemRefs, itemRef{ID: formattedID})
 	}
 
-	totalEntries, err := builder.CountEntries()
+	totalEntries, err := builder.CountEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1140,7 +1141,7 @@ func (h *handler) handleStarredStreamHandler(w http.ResponseWriter, r *http.Requ
 		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
-	rawEntryIDs, err := builder.GetEntryIDs()
+	rawEntryIDs, err := builder.GetEntryIDs(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1151,7 +1152,7 @@ func (h *handler) handleStarredStreamHandler(w http.ResponseWriter, r *http.Requ
 		itemRefs = append(itemRefs, itemRef{ID: formattedID})
 	}
 
-	totalEntries, err := builder.CountEntries()
+	totalEntries, err := builder.CountEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1178,7 +1179,7 @@ func (h *handler) handleReadStreamHandler(w http.ResponseWriter, r *http.Request
 		builder.BeforePublishedDate(time.Unix(rm.StopTime, 0))
 	}
 
-	rawEntryIDs, err := builder.GetEntryIDs()
+	rawEntryIDs, err := builder.GetEntryIDs(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1189,7 +1190,7 @@ func (h *handler) handleReadStreamHandler(w http.ResponseWriter, r *http.Request
 		itemRefs = append(itemRefs, itemRef{ID: formattedID})
 	}
 
-	totalEntries, err := builder.CountEntries()
+	totalEntries, err := builder.CountEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1232,7 +1233,7 @@ func (h *handler) handleFeedStreamHandler(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	rawEntryIDs, err := builder.GetEntryIDs()
+	rawEntryIDs, err := builder.GetEntryIDs(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1244,7 +1245,7 @@ func (h *handler) handleFeedStreamHandler(w http.ResponseWriter, r *http.Request
 		itemRefs = append(itemRefs, itemRef{ID: formattedID})
 	}
 
-	totalEntries, err := builder.CountEntries()
+	totalEntries, err := builder.CountEntries(r.Context())
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -1308,13 +1309,13 @@ func (h *handler) markAllAsReadHandler(w http.ResponseWriter, r *http.Request) {
 			json.BadRequest(w, r, err)
 			return
 		}
-		err = h.store.MarkFeedAsRead(userID, feedID, before)
+		err = h.store.MarkFeedAsRead(r.Context(), userID, feedID, before)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
 	case LabelStream:
-		category, err := h.store.CategoryByTitle(userID, stream.ID)
+		category, err := h.store.CategoryByTitle(r.Context(), userID, stream.ID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -1323,12 +1324,12 @@ func (h *handler) markAllAsReadHandler(w http.ResponseWriter, r *http.Request) {
 			json.NotFound(w, r)
 			return
 		}
-		if err := h.store.MarkCategoryAsRead(userID, category.ID, before); err != nil {
+		if err := h.store.MarkCategoryAsRead(r.Context(), userID, category.ID, before); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}
 	case ReadingListStream:
-		if err = h.store.MarkAllAsReadBeforeDate(userID, before); err != nil {
+		if err = h.store.MarkAllAsReadBeforeDate(r.Context(), userID, before); err != nil {
 			json.ServerError(w, r, err)
 			return
 		}

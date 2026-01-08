@@ -5,8 +5,9 @@ package storage // import "miniflux.app/v2/internal/storage"
 
 import (
 	"context"
-	"database/sql"
+	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -31,8 +32,8 @@ func NewCertificateCache(storage *Storage) *CertificateCache {
 func (c *CertificateCache) Get(ctx context.Context, key string) ([]byte, error) {
 	query := `SELECT data::bytea FROM acme_cache WHERE key = $1`
 	var data []byte
-	err := c.storage.db.QueryRowContext(ctx, query, key).Scan(&data)
-	if err == sql.ErrNoRows {
+	err := c.storage.db.QueryRow(ctx, query, key).Scan(&data)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, autocert.ErrCacheMiss
 	}
 
@@ -43,7 +44,7 @@ func (c *CertificateCache) Get(ctx context.Context, key string) ([]byte, error) 
 func (c *CertificateCache) Put(ctx context.Context, key string, data []byte) error {
 	query := `INSERT INTO acme_cache (key, data, updated_at) VALUES($1, $2::bytea, now())
 	          ON CONFLICT (key) DO UPDATE SET data = $2::bytea, updated_at = now()`
-	_, err := c.storage.db.ExecContext(ctx, query, key, data)
+	_, err := c.storage.db.Exec(ctx, query, key, data)
 	if err != nil {
 		return err
 	}
@@ -54,7 +55,7 @@ func (c *CertificateCache) Put(ctx context.Context, key string, data []byte) err
 // If there's no such key in the cache, Delete returns nil.
 func (c *CertificateCache) Delete(ctx context.Context, key string) error {
 	query := `DELETE FROM acme_cache WHERE key = $1`
-	_, err := c.storage.db.ExecContext(ctx, query, key)
+	_, err := c.storage.db.Exec(ctx, query, key)
 	if err != nil {
 		return err
 	}

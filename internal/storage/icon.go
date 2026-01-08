@@ -4,24 +4,27 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
-	"database/sql"
+	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/model"
 )
 
 // HasFeedIcon checks if the given feed has an icon.
-func (s *Storage) HasFeedIcon(feedID int64) bool {
+func (s *Storage) HasFeedIcon(ctx context.Context, feedID int64) bool {
 	var result bool
 	query := `SELECT true FROM feed_icons WHERE feed_id=$1 LIMIT 1`
-	s.db.QueryRow(query, feedID).Scan(&result)
+	s.db.QueryRow(ctx, query, feedID).Scan(&result)
 	return result
 }
 
 // IconByID returns an icon by the ID.
-func (s *Storage) IconByID(iconID int64) (*model.Icon, error) {
+func (s *Storage) IconByID(ctx context.Context, iconID int64) (*model.Icon, error) {
 	var icon model.Icon
 	query := `
 		SELECT
@@ -32,8 +35,8 @@ func (s *Storage) IconByID(iconID int64) (*model.Icon, error) {
 			external_id
 		FROM icons
 		WHERE id=$1`
-	err := s.db.QueryRow(query, iconID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
-	if err == sql.ErrNoRows {
+	err := s.db.QueryRow(ctx, query, iconID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("store: unable to fetch icon #%d: %w", iconID, err)
@@ -43,7 +46,7 @@ func (s *Storage) IconByID(iconID int64) (*model.Icon, error) {
 }
 
 // IconByExternalID returns an icon by the External Icon ID.
-func (s *Storage) IconByExternalID(externalIconID string) (*model.Icon, error) {
+func (s *Storage) IconByExternalID(ctx context.Context, externalIconID string) (*model.Icon, error) {
 	var icon model.Icon
 	query := `
 		SELECT
@@ -55,8 +58,8 @@ func (s *Storage) IconByExternalID(externalIconID string) (*model.Icon, error) {
 		FROM icons
 		WHERE external_id=$1
 	`
-	err := s.db.QueryRow(query, externalIconID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
-	if err == sql.ErrNoRows {
+	err := s.db.QueryRow(ctx, query, externalIconID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("store: unable to fetch icon %s: %w", externalIconID, err)
@@ -66,7 +69,7 @@ func (s *Storage) IconByExternalID(externalIconID string) (*model.Icon, error) {
 }
 
 // IconByFeedID returns a feed icon.
-func (s *Storage) IconByFeedID(userID, feedID int64) (*model.Icon, error) {
+func (s *Storage) IconByFeedID(ctx context.Context, userID, feedID int64) (*model.Icon, error) {
 	query := `
 		SELECT
 			icons.id,
@@ -82,7 +85,7 @@ func (s *Storage) IconByFeedID(userID, feedID int64) (*model.Icon, error) {
 		LIMIT 1
 	`
 	var icon model.Icon
-	err := s.db.QueryRow(query, userID, feedID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
+	err := s.db.QueryRow(ctx, query, userID, feedID).Scan(&icon.ID, &icon.Hash, &icon.MimeType, &icon.Content, &icon.ExternalID)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to fetch icon: %v`, err)
 	}
@@ -91,13 +94,15 @@ func (s *Storage) IconByFeedID(userID, feedID int64) (*model.Icon, error) {
 }
 
 // StoreFeedIcon creates or updates a feed icon.
-func (s *Storage) StoreFeedIcon(feedID int64, icon *model.Icon) error {
-	tx, err := s.db.Begin()
+func (s *Storage) StoreFeedIcon(ctx context.Context, feedID int64, icon *model.Icon) error {
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf(`store: unable to start transaction: %v`, err)
 	}
+	defer tx.Rollback(ctx)
 
-	if err := tx.QueryRow(`SELECT id FROM icons WHERE hash=$1`, icon.Hash).Scan(&icon.ID); err == sql.ErrNoRows {
+	err = tx.QueryRow(ctx, `SELECT id FROM icons WHERE hash=$1`, icon.Hash).Scan(&icon.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		query := `
 			INSERT INTO icons
 				(hash, mime_type, content, external_id)
@@ -107,6 +112,7 @@ func (s *Storage) StoreFeedIcon(feedID int64, icon *model.Icon) error {
 				id
 		`
 		err := tx.QueryRow(
+			ctx,
 			query,
 			icon.Hash,
 			normalizeMimeType(icon.MimeType),
@@ -115,25 +121,21 @@ func (s *Storage) StoreFeedIcon(feedID int64, icon *model.Icon) error {
 		).Scan(&icon.ID)
 
 		if err != nil {
-			tx.Rollback()
 			return fmt.Errorf(`store: unable to create icon: %v`, err)
 		}
 	} else if err != nil {
-		tx.Rollback()
 		return fmt.Errorf(`store: unable to fetch icon by hash %q: %v`, icon.Hash, err)
 	}
 
-	if _, err := tx.Exec(`DELETE FROM feed_icons WHERE feed_id=$1`, feedID); err != nil {
-		tx.Rollback()
+	if _, err := tx.Exec(ctx, `DELETE FROM feed_icons WHERE feed_id=$1`, feedID); err != nil {
 		return fmt.Errorf(`store: unable to delete feed icon: %v`, err)
 	}
 
-	if _, err := tx.Exec(`INSERT INTO feed_icons (feed_id, icon_id) VALUES ($1, $2)`, feedID, icon.ID); err != nil {
-		tx.Rollback()
+	if _, err := tx.Exec(ctx, `INSERT INTO feed_icons (feed_id, icon_id) VALUES ($1, $2)`, feedID, icon.ID); err != nil {
 		return fmt.Errorf(`store: unable to associate feed and icon: %v`, err)
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf(`store: unable to commit transaction: %v`, err)
 	}
 
@@ -141,7 +143,7 @@ func (s *Storage) StoreFeedIcon(feedID int64, icon *model.Icon) error {
 }
 
 // Icons returns all icons that belongs to a user.
-func (s *Storage) Icons(userID int64) (model.Icons, error) {
+func (s *Storage) Icons(ctx context.Context, userID int64) (model.Icons, error) {
 	query := `
 		SELECT
 			icons.id,
@@ -155,7 +157,7 @@ func (s *Storage) Icons(userID int64) (model.Icons, error) {
 		WHERE
 			feeds.user_id=$1
 	`
-	rows, err := s.db.Query(query, userID)
+	rows, err := s.db.Query(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to fetch icons: %v`, err)
 	}

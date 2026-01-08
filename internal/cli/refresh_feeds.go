@@ -4,6 +4,7 @@
 package cli // import "miniflux.app/v2/internal/cli"
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 )
 
 func refreshFeeds(store *storage.Storage) {
+	ctx := context.Background()
 	var wg sync.WaitGroup
 
 	startTime := time.Now()
@@ -27,7 +29,7 @@ func refreshFeeds(store *storage.Storage) {
 	batchBuilder.WithNextCheckExpired()
 	batchBuilder.WithLimitPerHost(config.Opts.PollingLimitPerHost())
 
-	jobs, err := batchBuilder.FetchJobs()
+	jobs, err := batchBuilder.FetchJobs(ctx)
 	if err != nil {
 		slog.Error("Unable to fetch jobs from database", slog.Any("error", err))
 		return
@@ -53,7 +55,7 @@ func refreshFeeds(store *storage.Storage) {
 					slog.Int("worker_id", workerID),
 				)
 
-				if localizedError := feedHandler.RefreshFeed(store, job.UserID, job.FeedID, false); localizedError != nil {
+				if localizedError := feedHandler.RefreshFeed(ctx, store, job.UserID, job.FeedID, false); localizedError != nil {
 					slog.Warn("Unable to refresh feed",
 						slog.Int64("feed_id", job.FeedID),
 						slog.Int64("user_id", job.UserID),

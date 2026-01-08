@@ -18,6 +18,7 @@ import (
 )
 
 func (h *handler) createFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 
 	var feedCreationRequest model.FeedCreationRequest
@@ -28,7 +29,7 @@ func (h *handler) createFeed(w http.ResponseWriter, r *http.Request) {
 
 	// Make the feed category optional for clients who don't support categories.
 	if feedCreationRequest.CategoryID == 0 {
-		category, err := h.store.FirstCategory(userID)
+		category, err := h.store.FirstCategory(ctx, userID)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -36,12 +37,12 @@ func (h *handler) createFeed(w http.ResponseWriter, r *http.Request) {
 		feedCreationRequest.CategoryID = category.ID
 	}
 
-	if validationErr := validator.ValidateFeedCreation(h.store, userID, &feedCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateFeedCreation(ctx, h.store, userID, &feedCreationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
-	feed, localizedError := feedHandler.CreateFeed(h.store, userID, &feedCreationRequest)
+	feed, localizedError := feedHandler.CreateFeed(ctx, h.store, userID, &feedCreationRequest)
 	if localizedError != nil {
 		json.ServerError(w, r, localizedError.Error())
 		return
@@ -51,15 +52,16 @@ func (h *handler) createFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) refreshFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 	userID := request.UserID(r)
 
-	if !h.store.FeedExists(userID, feedID) {
+	if !h.store.FeedExists(ctx, userID, feedID) {
 		json.NotFound(w, r)
 		return
 	}
 
-	localizedError := feedHandler.RefreshFeed(h.store, userID, feedID, false)
+	localizedError := feedHandler.RefreshFeed(ctx, h.store, userID, feedID, false)
 	if localizedError != nil {
 		json.ServerError(w, r, localizedError.Error())
 		return
@@ -69,6 +71,7 @@ func (h *handler) refreshFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 
 	batchBuilder := h.store.NewBatchBuilder()
@@ -78,7 +81,7 @@ func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
 	batchBuilder.WithUserID(userID)
 	batchBuilder.WithLimitPerHost(config.Opts.PollingLimitPerHost())
 
-	jobs, err := batchBuilder.FetchJobs()
+	jobs, err := batchBuilder.FetchJobs(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -96,6 +99,7 @@ func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var feedModificationRequest model.FeedModificationRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&feedModificationRequest); err != nil {
 		json.BadRequest(w, r, err)
@@ -105,7 +109,7 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 	userID := request.UserID(r)
 	feedID := request.RouteInt64Param(r, "feedID")
 
-	originalFeed, err := h.store.FeedByID(userID, feedID)
+	originalFeed, err := h.store.FeedByID(ctx, userID, feedID)
 	if err != nil {
 		json.NotFound(w, r)
 		return
@@ -116,19 +120,19 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if validationErr := validator.ValidateFeedModification(h.store, userID, originalFeed.ID, &feedModificationRequest); validationErr != nil {
+	if validationErr := validator.ValidateFeedModification(ctx, h.store, userID, originalFeed.ID, &feedModificationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
 	feedModificationRequest.Patch(originalFeed)
 	originalFeed.ResetErrorCounter()
-	if err := h.store.UpdateFeed(originalFeed); err != nil {
+	if err := h.store.UpdateFeed(ctx, originalFeed); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
 
-	originalFeed, err = h.store.FeedByID(userID, feedID)
+	originalFeed, err = h.store.FeedByID(ctx, userID, feedID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -138,15 +142,16 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) markFeedAsRead(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 	userID := request.UserID(r)
 
-	if !h.store.FeedExists(userID, feedID) {
+	if !h.store.FeedExists(ctx, userID, feedID) {
 		json.NotFound(w, r)
 		return
 	}
 
-	if err := h.store.MarkFeedAsRead(userID, feedID, time.Now()); err != nil {
+	if err := h.store.MarkFeedAsRead(ctx, userID, feedID, time.Now()); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -155,10 +160,11 @@ func (h *handler) markFeedAsRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getCategoryFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
-	category, err := h.store.Category(userID, categoryID)
+	category, err := h.store.Category(ctx, userID, categoryID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -169,7 +175,7 @@ func (h *handler) getCategoryFeeds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	feeds, err := h.store.FeedsByCategoryWithCounters(userID, categoryID)
+	feeds, err := h.store.FeedsByCategoryWithCounters(ctx, userID, categoryID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -179,7 +185,8 @@ func (h *handler) getCategoryFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getFeeds(w http.ResponseWriter, r *http.Request) {
-	feeds, err := h.store.Feeds(request.UserID(r))
+	ctx := r.Context()
+	feeds, err := h.store.Feeds(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -189,7 +196,8 @@ func (h *handler) getFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) fetchCounters(w http.ResponseWriter, r *http.Request) {
-	counters, err := h.store.FetchCounters(request.UserID(r))
+	ctx := r.Context()
+	counters, err := h.store.FetchCounters(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -199,8 +207,9 @@ func (h *handler) fetchCounters(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
-	feed, err := h.store.FeedByID(request.UserID(r), feedID)
+	feed, err := h.store.FeedByID(ctx, request.UserID(r), feedID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -215,15 +224,16 @@ func (h *handler) getFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) removeFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 	userID := request.UserID(r)
 
-	if !h.store.FeedExists(userID, feedID) {
+	if !h.store.FeedExists(ctx, userID, feedID) {
 		json.NotFound(w, r)
 		return
 	}
 
-	if err := h.store.RemoveFeed(userID, feedID); err != nil {
+	if err := h.store.RemoveFeed(ctx, userID, feedID); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}

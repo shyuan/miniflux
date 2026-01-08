@@ -13,8 +13,9 @@ import (
 )
 
 func (h *handler) exportFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	opmlHandler := opml.NewHandler(h.store)
-	opmlExport, err := opmlHandler.Export(request.UserID(r))
+	opmlExport, err := opmlHandler.Export(ctx, request.UserID(r))
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -24,8 +25,9 @@ func (h *handler) exportFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) importFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	opmlHandler := opml.NewHandler(h.store)
-	err := opmlHandler.Import(request.UserID(r), r.Body)
+	err := opmlHandler.Import(ctx, request.UserID(r), r.Body)
 	defer r.Body.Close()
 	if err != nil {
 		json.ServerError(w, r, err)

@@ -18,9 +18,10 @@ import (
 )
 
 func (h *handler) refreshFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 	forceRefresh := request.QueryBoolParam(r, "forceRefresh", false)
-	if localizedError := feedHandler.RefreshFeed(h.store, request.UserID(r), feedID, forceRefresh); localizedError != nil {
+	if localizedError := feedHandler.RefreshFeed(ctx, h.store, request.UserID(r), feedID, forceRefresh); localizedError != nil {
 		slog.Warn("Unable to refresh feed",
 			slog.Int64("user_id", request.UserID(r)),
 			slog.Int64("feed_id", feedID),
@@ -33,13 +34,14 @@ func (h *handler) refreshFeed(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	printer := locale.NewPrinter(request.UserLanguage(r))
 	sess := session.New(h.store, request.SessionID(r))
 
 	// Avoid accidental and excessive refreshes.
 	if time.Since(request.LastForceRefresh(r)) < config.Opts.ForceRefreshInterval() {
 		interval := int(config.Opts.ForceRefreshInterval().Minutes())
-		sess.NewFlashErrorMessage(printer.Plural("alert.too_many_feeds_refresh", interval, interval))
+		sess.NewFlashErrorMessage(ctx, printer.Plural("alert.too_many_feeds_refresh", interval, interval))
 	} else {
 		userID := request.UserID(r)
 		// We allow the end-user to force refresh all its feeds
@@ -49,7 +51,7 @@ func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
 		batchBuilder.WithUserID(userID)
 		batchBuilder.WithLimitPerHost(config.Opts.PollingLimitPerHost())
 
-		jobs, err := batchBuilder.FetchJobs()
+		jobs, err := batchBuilder.FetchJobs(ctx)
 		if err != nil {
 			html.ServerError(w, r, err)
 			return
@@ -63,8 +65,8 @@ func (h *handler) refreshAllFeeds(w http.ResponseWriter, r *http.Request) {
 
 		go h.pool.Push(jobs)
 
-		sess.SetLastForceRefresh()
-		sess.NewFlashMessage(printer.Print("alert.background_feed_refresh"))
+		sess.SetLastForceRefresh(ctx)
+		sess.NewFlashMessage(ctx, printer.Print("alert.background_feed_refresh"))
 	}
 
 	html.Redirect(w, r, route.Path(h.router, "feeds"))

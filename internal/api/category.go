@@ -17,6 +17,7 @@ import (
 )
 
 func (h *handler) createCategory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 
 	var categoryCreationRequest model.CategoryCreationRequest
@@ -25,12 +26,12 @@ func (h *handler) createCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if validationErr := validator.ValidateCategoryCreation(h.store, userID, &categoryCreationRequest); validationErr != nil {
+	if validationErr := validator.ValidateCategoryCreation(ctx, h.store, userID, &categoryCreationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
-	category, err := h.store.CreateCategory(userID, &categoryCreationRequest)
+	category, err := h.store.CreateCategory(ctx, userID, &categoryCreationRequest)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -40,10 +41,11 @@ func (h *handler) createCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) updateCategory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
-	category, err := h.store.Category(userID, categoryID)
+	category, err := h.store.Category(ctx, userID, categoryID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -60,14 +62,14 @@ func (h *handler) updateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if validationErr := validator.ValidateCategoryModification(h.store, userID, category.ID, &categoryModificationRequest); validationErr != nil {
+	if validationErr := validator.ValidateCategoryModification(ctx, h.store, userID, category.ID, &categoryModificationRequest); validationErr != nil {
 		json.BadRequest(w, r, validationErr.Error())
 		return
 	}
 
 	categoryModificationRequest.Patch(category)
 
-	if err := h.store.UpdateCategory(category); err != nil {
+	if err := h.store.UpdateCategory(ctx, category); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -76,10 +78,11 @@ func (h *handler) updateCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) markCategoryAsRead(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
-	category, err := h.store.Category(userID, categoryID)
+	category, err := h.store.Category(ctx, userID, categoryID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -90,7 +93,7 @@ func (h *handler) markCategoryAsRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = h.store.MarkCategoryAsRead(userID, categoryID, time.Now()); err != nil {
+	if err = h.store.MarkCategoryAsRead(ctx, userID, categoryID, time.Now()); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -99,14 +102,15 @@ func (h *handler) markCategoryAsRead(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getCategories(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var categories model.Categories
 	var err error
 	includeCounts := request.QueryStringParam(r, "counts", "false")
 
 	if includeCounts == "true" {
-		categories, err = h.store.CategoriesWithFeedCount(request.UserID(r))
+		categories, err = h.store.CategoriesWithFeedCount(ctx, request.UserID(r))
 	} else {
-		categories, err = h.store.Categories(request.UserID(r))
+		categories, err = h.store.Categories(ctx, request.UserID(r))
 	}
 
 	if err != nil {
@@ -117,15 +121,16 @@ func (h *handler) getCategories(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) removeCategory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
-	if !h.store.CategoryIDExists(userID, categoryID) {
+	if !h.store.CategoryIDExists(ctx, userID, categoryID) {
 		json.NotFound(w, r)
 		return
 	}
 
-	if err := h.store.RemoveCategory(userID, categoryID); err != nil {
+	if err := h.store.RemoveCategory(ctx, userID, categoryID); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}
@@ -134,6 +139,7 @@ func (h *handler) removeCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	userID := request.UserID(r)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
@@ -145,7 +151,7 @@ func (h *handler) refreshCategory(w http.ResponseWriter, r *http.Request) {
 	batchBuilder.WithNextCheckExpired()
 	batchBuilder.WithLimitPerHost(config.Opts.PollingLimitPerHost())
 
-	jobs, err := batchBuilder.FetchJobs()
+	jobs, err := batchBuilder.FetchJobs(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

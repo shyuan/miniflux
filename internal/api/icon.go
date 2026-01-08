@@ -11,14 +11,15 @@ import (
 )
 
 func (h *handler) getIconByFeedID(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 
-	if !h.store.HasFeedIcon(feedID) {
+	if !h.store.HasFeedIcon(ctx, feedID) {
 		json.NotFound(w, r)
 		return
 	}
 
-	icon, err := h.store.IconByFeedID(request.UserID(r), feedID)
+	icon, err := h.store.IconByFeedID(ctx, request.UserID(r), feedID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -37,9 +38,10 @@ func (h *handler) getIconByFeedID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getIconByIconID(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	iconID := request.RouteInt64Param(r, "iconID")
 
-	icon, err := h.store.IconByID(iconID)
+	icon, err := h.store.IconByID(ctx, iconID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return

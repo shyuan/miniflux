@@ -13,8 +13,9 @@ import (
 )
 
 func (h *handler) showFeedIcon(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	externalIconID := request.RouteStringParam(r, "externalIconID")
-	icon, err := h.store.IconByExternalID(externalIconID)
+	icon, err := h.store.IconByExternalID(ctx, externalIconID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return

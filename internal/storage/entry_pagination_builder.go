@@ -4,10 +4,14 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"miniflux.app/v2/internal/model"
 )
@@ -75,31 +79,31 @@ func (e *EntryPaginationBuilder) WithGloballyVisible() {
 }
 
 // Entries returns previous and next entries.
-func (e *EntryPaginationBuilder) Entries() (*model.Entry, *model.Entry, error) {
-	tx, err := e.store.db.Begin()
+func (e *EntryPaginationBuilder) Entries(ctx context.Context) (*model.Entry, *model.Entry, error) {
+	tx, err := e.store.db.Begin(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("begin transaction for entry pagination: %v", err)
 	}
+	defer tx.Rollback(ctx)
 
-	prevID, nextID, err := e.getPrevNextID(tx)
+	prevID, nextID, err := e.getPrevNextID(ctx, tx)
 	if err != nil {
-		tx.Rollback()
 		return nil, nil, err
 	}
 
-	prevEntry, err := e.getEntry(tx, prevID)
+	prevEntry, err := e.getEntry(ctx, tx, prevID)
 	if err != nil {
-		tx.Rollback()
 		return nil, nil, err
 	}
 
-	nextEntry, err := e.getEntry(tx, nextID)
+	nextEntry, err := e.getEntry(ctx, tx, nextID)
 	if err != nil {
-		tx.Rollback()
 		return nil, nil, err
 	}
 
-	tx.Commit()
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, fmt.Errorf("commit transaction for entry pagination: %v", err)
+	}
 
 	if e.direction == "desc" {
 		return nextEntry, prevEntry, nil
@@ -108,7 +112,7 @@ func (e *EntryPaginationBuilder) Entries() (*model.Entry, *model.Entry, error) {
 	return prevEntry, nextEntry, nil
 }
 
-func (e *EntryPaginationBuilder) getPrevNextID(tx *sql.Tx) (prevID int64, nextID int64, err error) {
+func (e *EntryPaginationBuilder) getPrevNextID(ctx context.Context, tx pgx.Tx) (prevID int64, nextID int64, err error) {
 	cte := `
 		WITH entry_pagination AS (
 			SELECT
@@ -130,9 +134,9 @@ func (e *EntryPaginationBuilder) getPrevNextID(tx *sql.Tx) (prevID int64, nextID
 	e.args = append(e.args, e.entryID)
 
 	var pID, nID sql.NullInt64
-	err = tx.QueryRow(query, e.args...).Scan(&pID, &nID)
+	err = tx.QueryRow(ctx, query, e.args...).Scan(&pID, &nID)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, pgx.ErrNoRows):
 		return 0, 0, nil
 	case err != nil:
 		return 0, 0, fmt.Errorf("entry pagination: %v", err)
@@ -149,16 +153,16 @@ func (e *EntryPaginationBuilder) getPrevNextID(tx *sql.Tx) (prevID int64, nextID
 	return prevID, nextID, nil
 }
 
-func (e *EntryPaginationBuilder) getEntry(tx *sql.Tx, entryID int64) (*model.Entry, error) {
+func (e *EntryPaginationBuilder) getEntry(ctx context.Context, tx pgx.Tx, entryID int64) (*model.Entry, error) {
 	var entry model.Entry
 
-	err := tx.QueryRow(`SELECT id, title FROM entries WHERE id = $1`, entryID).Scan(
+	err := tx.QueryRow(ctx, `SELECT id, title FROM entries WHERE id = $1`, entryID).Scan(
 		&entry.ID,
 		&entry.Title,
 	)
 
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, pgx.ErrNoRows):
 		return nil, nil
 	case err != nil:
 		return nil, fmt.Errorf("fetching sibling entry: %v", err)

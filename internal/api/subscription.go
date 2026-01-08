@@ -18,6 +18,7 @@ import (
 )
 
 func (h *handler) discoverSubscriptions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	var subscriptionDiscoveryRequest model.SubscriptionDiscoveryRequest
 	if err := json_parser.NewDecoder(r.Body).Decode(&subscriptionDiscoveryRequest); err != nil {
 		json.BadRequest(w, r, err)
@@ -31,7 +32,7 @@ func (h *handler) discoverSubscriptions(w http.ResponseWriter, r *http.Request) 
 
 	var rssbridgeURL string
 	var rssbridgeToken string
-	intg, err := h.store.Integration(request.UserID(r))
+	intg, err := h.store.Integration(ctx, request.UserID(r))
 	if err == nil && intg != nil && intg.RSSBridgeEnabled {
 		rssbridgeURL = intg.RSSBridgeURL
 		rssbridgeToken = intg.RSSBridgeToken

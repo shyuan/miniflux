@@ -12,15 +12,16 @@ import (
 )
 
 func (h *handler) removeCategoryFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	feedID := request.RouteInt64Param(r, "feedID")
 	categoryID := request.RouteInt64Param(r, "categoryID")
 
-	if !h.store.CategoryFeedExists(request.UserID(r), categoryID, feedID) {
+	if !h.store.CategoryFeedExists(ctx, request.UserID(r), categoryID, feedID) {
 		html.NotFound(w, r)
 		return
 	}
 
-	if err := h.store.RemoveFeed(request.UserID(r), feedID); err != nil {
+	if err := h.store.RemoveFeed(ctx, request.UserID(r), feedID); err != nil {
 		html.ServerError(w, r, err)
 		return
 	}

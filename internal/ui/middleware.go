@@ -68,6 +68,7 @@ func (m *middleware) handleUserSession(next http.Handler) http.Handler {
 
 func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		if mux.CurrentRoute(r).GetName() == "feedIcon" {
 			// Skip app session handling for the feed icon route to avoid unnecessary session creation
 			// when fetching feed icons.
@@ -84,14 +85,14 @@ func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 				slog.Debug("Cookie expired but user is logged: creating a new app session",
 					slog.Int64("user_id", userID),
 				)
-				session, err = m.store.CreateAppSessionWithUserPrefs(userID)
+				session, err = m.store.CreateAppSessionWithUserPrefs(ctx, userID)
 				if err != nil {
 					html.ServerError(w, r, err)
 					return
 				}
 			} else {
 				slog.Debug("App session not found, creating a new one")
-				session, err = m.store.CreateAppSession()
+				session, err = m.store.CreateAppSession(ctx)
 				if err != nil {
 					html.ServerError(w, r, err)
 					return
@@ -122,7 +123,6 @@ func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 			}
 		}
 
-		ctx := r.Context()
 		ctx = context.WithValue(ctx, request.SessionIDContextKey, session.ID)
 		ctx = context.WithValue(ctx, request.CSRFContextKey, session.Data.CSRF)
 		ctx = context.WithValue(ctx, request.OAuth2StateContextKey, session.Data.OAuth2State)
@@ -138,12 +138,13 @@ func (m *middleware) handleAppSession(next http.Handler) http.Handler {
 }
 
 func (m *middleware) getAppSessionValueFromCookie(r *http.Request) *model.Session {
+	ctx := r.Context()
 	cookieValue := request.CookieValue(r, cookie.CookieAppSessionID)
 	if cookieValue == "" {
 		return nil
 	}
 
-	session, err := m.store.AppSession(cookieValue)
+	session, err := m.store.AppSession(ctx, cookieValue)
 	if err != nil {
 		slog.Debug("Unable to fetch app session from the database; another session will be created",
 			slog.String("cookie_value", cookieValue),
@@ -182,12 +183,13 @@ func (m *middleware) isPublicRoute(r *http.Request) bool {
 }
 
 func (m *middleware) getUserSessionFromCookie(r *http.Request) *model.UserSession {
+	ctx := r.Context()
 	cookieValue := request.CookieValue(r, cookie.CookieUserSessionID)
 	if cookieValue == "" {
 		return nil
 	}
 
-	session, err := m.store.UserSessionByToken(cookieValue)
+	session, err := m.store.UserSessionByToken(ctx, cookieValue)
 	if err != nil {
 		slog.Error("Unable to fetch user session from the database",
 			slog.String("cookie_value", cookieValue),
@@ -226,6 +228,7 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 		}
 
 		clientIP := request.ClientIP(r)
+		ctx := r.Context()
 		slog.Debug("[AuthProxy] Received authenticated requested",
 			slog.String("client_ip", clientIP),
 			slog.String("remote_ip", remoteIP),
@@ -233,7 +236,7 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 			slog.String("username", username),
 		)
 
-		user, err := m.store.UserByUsername(username)
+		user, err := m.store.UserByUsername(ctx, username)
 		if err != nil {
 			html.ServerError(w, r, err)
 			return
@@ -252,13 +255,13 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 				return
 			}
 
-			if user, err = m.store.CreateUser(&model.UserCreationRequest{Username: username}); err != nil {
+			if user, err = m.store.CreateUser(ctx, &model.UserCreationRequest{Username: username}); err != nil {
 				html.ServerError(w, r, err)
 				return
 			}
 		}
 
-		sessionToken, _, err := m.store.CreateUserSessionFromUsername(user.Username, r.UserAgent(), clientIP)
+		sessionToken, _, err := m.store.CreateUserSessionFromUsername(ctx, user.Username, r.UserAgent(), clientIP)
 		if err != nil {
 			html.ServerError(w, r, err)
 			return
@@ -273,11 +276,11 @@ func (m *middleware) handleAuthProxy(next http.Handler) http.Handler {
 			slog.String("username", user.Username),
 		)
 
-		m.store.SetLastLogin(user.ID)
+		m.store.SetLastLogin(ctx, user.ID)
 
 		sess := session.New(m.store, request.SessionID(r))
-		sess.SetLanguage(user.Language)
-		sess.SetTheme(user.Theme)
+		sess.SetLanguage(ctx, user.Language)
+		sess.SetTheme(ctx, user.Theme)
 
 		http.SetCookie(w, cookie.New(
 			cookie.CookieUserSessionID,

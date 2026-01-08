@@ -16,6 +16,7 @@ import (
 )
 
 func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	loggedUserID := request.UserID(r)
 	entryID := request.RouteInt64Param(r, "entryID")
 
@@ -23,7 +24,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 	entryBuilder.WithEntryID(entryID)
 	entryBuilder.WithoutStatus(model.EntryStatusRemoved)
 
-	entry, err := entryBuilder.GetEntry()
+	entry, err := entryBuilder.GetEntry(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -34,7 +35,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.store.UserByID(loggedUserID)
+	user, err := h.store.UserByID(ctx, loggedUserID)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -42,7 +43,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 
 	feedBuilder := storage.NewFeedQueryBuilder(h.store, loggedUserID)
 	feedBuilder.WithFeedID(entry.FeedID)
-	feed, err := feedBuilder.GetFeed()
+	feed, err := feedBuilder.GetFeed(ctx)
 	if err != nil {
 		json.ServerError(w, r, err)
 		return
@@ -58,7 +59,7 @@ func (h *handler) fetchContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.store.UpdateEntryTitleAndContent(entry); err != nil {
+	if err := h.store.UpdateEntryTitleAndContent(ctx, entry); err != nil {
 		json.ServerError(w, r, err)
 		return
 	}

@@ -4,6 +4,7 @@
 package metric // import "miniflux.app/v2/internal/metric"
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -165,16 +166,17 @@ func NewCollector(store *storage.Storage, refreshInterval time.Duration) *collec
 func (c *collector) GatherStorageMetrics() {
 	for range time.Tick(c.refreshInterval) {
 		slog.Debug("Collecting metrics from the database")
+		ctx := context.Background()
 
-		usersGauge.Set(float64(c.store.CountUsers()))
-		brokenFeedsGauge.Set(float64(c.store.CountAllFeedsWithErrors()))
+		usersGauge.Set(float64(c.store.CountUsers(ctx)))
+		brokenFeedsGauge.Set(float64(c.store.CountAllFeedsWithErrors(ctx)))
 
-		feedsCount := c.store.CountAllFeeds()
+		feedsCount := c.store.CountAllFeeds(ctx)
 		for status, count := range feedsCount {
 			feedsGauge.WithLabelValues(status).Set(float64(count))
 		}
 
-		entriesCount := c.store.CountAllEntries()
+		entriesCount := c.store.CountAllEntries(ctx)
 		for status, count := range entriesCount {
 			entriesGauge.WithLabelValues(status).Set(float64(count))
 		}

@@ -18,14 +18,15 @@ import (
 )
 
 func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
-	loggedUser, err := h.store.UserByID(request.UserID(r))
+	ctx := r.Context()
+	loggedUser, err := h.store.UserByID(ctx, request.UserID(r))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
 	}
 
 	feedID := request.RouteInt64Param(r, "feedID")
-	feed, err := h.store.FeedByID(loggedUser.ID, feedID)
+	feed, err := h.store.FeedByID(ctx, loggedUser.ID, feedID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -36,7 +37,7 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	categories, err := h.store.Categories(loggedUser.ID)
+	categories, err := h.store.Categories(ctx, loggedUser.ID)
 	if err != nil {
 		html.ServerError(w, r, err)
 		return
@@ -51,8 +52,8 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 	view.Set("feed", feed)
 	view.Set("menu", "feeds")
 	view.Set("user", loggedUser)
-	view.Set("countUnread", h.store.CountUnreadEntries(loggedUser.ID))
-	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(loggedUser.ID))
+	view.Set("countUnread", h.store.CountUnreadEntries(ctx, loggedUser.ID))
+	view.Set("countErrorFeeds", h.store.CountUserFeedsWithErrors(ctx, loggedUser.ID))
 	view.Set("defaultUserAgent", config.Opts.HTTPClientUserAgent())
 
 	feedModificationRequest := &model.FeedModificationRequest{
@@ -67,13 +68,13 @@ func (h *handler) updateFeed(w http.ResponseWriter, r *http.Request) {
 		ProxyURL:        model.OptionalString(feedForm.ProxyURL),
 	}
 
-	if validationErr := validator.ValidateFeedModification(h.store, loggedUser.ID, feed.ID, feedModificationRequest); validationErr != nil {
+	if validationErr := validator.ValidateFeedModification(ctx, h.store, loggedUser.ID, feed.ID, feedModificationRequest); validationErr != nil {
 		view.Set("errorMessage", validationErr.Translate(loggedUser.Language))
 		html.OK(w, r, view.Render("edit_feed"))
 		return
 	}
 
-	err = h.store.UpdateFeed(feedForm.Merge(feed))
+	err = h.store.UpdateFeed(ctx, feedForm.Merge(feed))
 	if err != nil {
 		html.ServerError(w, r, err)
 		return

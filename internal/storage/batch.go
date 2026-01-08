@@ -4,18 +4,20 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"miniflux.app/v2/internal/model"
 	"miniflux.app/v2/internal/urllib"
 )
 
 type BatchBuilder struct {
-	db           *sql.DB
+	db           *pgxpool.Pool
 	args         []any
 	conditions   []string
 	batchSize    int
@@ -72,7 +74,7 @@ func (b *BatchBuilder) WithLimitPerHost(limit int) *BatchBuilder {
 
 // FetchJobs retrieves a batch of jobs based on the conditions set in the builder.
 // When limitPerHost is set, it limits the number of jobs per feed hostname to prevent overwhelming a single host.
-func (b *BatchBuilder) FetchJobs() (model.JobList, error) {
+func (b *BatchBuilder) FetchJobs(ctx context.Context) (model.JobList, error) {
 	query := `SELECT id, user_id, feed_url FROM feeds`
 
 	if len(b.conditions) > 0 {
@@ -85,7 +87,7 @@ func (b *BatchBuilder) FetchJobs() (model.JobList, error) {
 		query += " LIMIT " + strconv.Itoa(b.batchSize)
 	}
 
-	rows, err := b.db.Query(query, b.args...)
+	rows, err := b.db.Query(ctx, query, b.args...)
 	if err != nil {
 		return nil, fmt.Errorf(`store: unable to fetch batch of jobs: %v`, err)
 	}

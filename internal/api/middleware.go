@@ -36,6 +36,7 @@ func (m *middleware) handleCORS(next http.Handler) http.Handler {
 
 func (m *middleware) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		clientIP := request.ClientIP(r)
 		token := r.Header.Get("X-Auth-Token")
 
@@ -49,7 +50,7 @@ func (m *middleware) apiKeyAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := m.store.UserByAPIKey(token)
+		user, err := m.store.UserByAPIKey(ctx, token)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -74,10 +75,9 @@ func (m *middleware) apiKeyAuth(next http.Handler) http.Handler {
 			slog.String("request_uri", r.RequestURI),
 		)
 
-		m.store.SetLastLogin(user.ID)
-		m.store.SetAPIKeyUsedTimestamp(user.ID, token)
+		m.store.SetLastLogin(ctx, user.ID)
+		m.store.SetAPIKeyUsedTimestamp(ctx, user.ID, token)
 
-		ctx := r.Context()
 		ctx = context.WithValue(ctx, request.UserIDContextKey, user.ID)
 		ctx = context.WithValue(ctx, request.UserTimezoneContextKey, user.Timezone)
 		ctx = context.WithValue(ctx, request.IsAdminUserContextKey, user.IsAdmin)
@@ -89,6 +89,7 @@ func (m *middleware) apiKeyAuth(next http.Handler) http.Handler {
 
 func (m *middleware) basicAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 		if request.IsAuthenticated(r) {
 			next.ServeHTTP(w, r)
 			return
@@ -120,7 +121,7 @@ func (m *middleware) basicAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		if err := m.store.CheckPassword(username, password); err != nil {
+		if err := m.store.CheckPassword(ctx, username, password); err != nil {
 			slog.Warn("[API] Invalid username or password provided during Basic HTTP Authentication",
 				slog.Bool("authentication_failed", true),
 				slog.String("client_ip", clientIP),
@@ -132,7 +133,7 @@ func (m *middleware) basicAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		user, err := m.store.UserByUsername(username)
+		user, err := m.store.UserByUsername(ctx, username)
 		if err != nil {
 			json.ServerError(w, r, err)
 			return
@@ -158,9 +159,8 @@ func (m *middleware) basicAuth(next http.Handler) http.Handler {
 			slog.String("request_uri", r.RequestURI),
 		)
 
-		m.store.SetLastLogin(user.ID)
+		m.store.SetLastLogin(ctx, user.ID)
 
-		ctx := r.Context()
 		ctx = context.WithValue(ctx, request.UserIDContextKey, user.ID)
 		ctx = context.WithValue(ctx, request.UserTimezoneContextKey, user.Timezone)
 		ctx = context.WithValue(ctx, request.IsAdminUserContextKey, user.IsAdmin)
